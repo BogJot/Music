@@ -26,9 +26,13 @@ class TrackMatcher(private val search: SearchProvider) {
      * Нужны и для автоподбора, и для ручной «Заменить версию».
      */
     suspend fun candidates(title: String, artist: String, durationMs: Long?): List<Match> {
-        val query = "${TextNormalizer.primaryArtist(artist)} ${TextNormalizer.coreTitle(title)}".trim()
-        val songs = search.search(query, SearchSource.YOUTUBE_MUSIC).take(MAX_CANDIDATES)
-        val videos = runCatching { search.search(query, SearchSource.YOUTUBE_MUSIC_VIDEOS).take(MAX_CANDIDATES) }
+        val core = TextNormalizer.coreTitle(title)
+        val primary = "${TextNormalizer.primaryArtist(artist)} $core".trim()
+        // С соавторами (feat.) часто находится именно версия с их голосом.
+        val withAll = "${allArtists(artist).joinToString(" ")} $core".trim()
+        val songs = (search.search(withAll, SearchSource.YOUTUBE_MUSIC).take(MAX_CANDIDATES) +
+            if (withAll != primary) runCatching { search.search(primary, SearchSource.YOUTUBE_MUSIC).take(MAX_CANDIDATES) }.getOrDefault(emptyList()) else emptyList())
+        val videos = runCatching { search.search(withAll, SearchSource.YOUTUBE_MUSIC_VIDEOS).take(MAX_CANDIDATES) }
             .getOrDefault(emptyList())
         val scored = songs.mapIndexed { i, t -> Match(t, score(title, artist, durationMs, t) + MUSIC_BONUS + rankBonus(i)) } +
             videos.mapIndexed { i, t -> Match(t, score(title, artist, durationMs, t) + rankBonus(i)) }
@@ -83,7 +87,23 @@ class TrackMatcher(private val search: SearchProvider) {
             return 0.45 * titleScore + 0.35 * artistScore + 0.20 * durationScore - penalty
         }
 
+        /** Все исполнители: «A, B & C feat. D» → [A, B, C, D]. */
+        fun allArtists(artist: String): List<String> =
+            artist.split(",", "&", " x ", " feat.", " feat ", " ft.", " и ", ";")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
         private fun artistSimilarity(artist: String, candidate: RemoteTrack): Double {
+            val base = primaryArtistSimilarity(artist, candidate)
+            val others = allArtists(artist).drop(1).map { TextNormalizer.normalize(it) }.filter { it.isNotEmpty() }
+            if (others.isEmpty()) return base
+            // Соавторы есть в исходном треке: версия без них ценится ниже.
+            val text = TextNormalizer.normalize("${candidate.artist} ${candidate.title}")
+            val found = others.count { containsWord(text, it) }.toDouble() / others.size
+            return base * (0.7 + 0.3 * found)
+        }
+
+        private fun primaryArtistSimilarity(artist: String, candidate: RemoteTrack): Double {
             val wanted = TextNormalizer.normalize(TextNormalizer.primaryArtist(artist))
             if (wanted.isEmpty()) return 0.5
             val candArtist = TextNormalizer.normalize(candidate.artist)
