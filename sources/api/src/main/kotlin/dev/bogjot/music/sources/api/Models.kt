@@ -1,7 +1,7 @@
 package dev.bogjot.music.sources.api
 
-/** Внешний сервис, из которого пришёл трек. */
-enum class ServiceId { YOUTUBE, YOUTUBE_MUSIC, SOUNDCLOUD }
+/** Внешний сервис, из которого пришёл трек. SPOTIFY — только данные о треке, звук берётся с YouTube. */
+enum class ServiceId { YOUTUBE, YOUTUBE_MUSIC, SOUNDCLOUD, SPOTIFY }
 
 /**
  * Ссылка на трек во внешнем сервисе.

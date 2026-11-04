@@ -10,12 +10,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
-import dev.bogjot.music.ui.MainScreen
+import dev.bogjot.music.ui.AppRoot
 import dev.bogjot.music.ui.MusicTheme
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val searchViewModel: SearchViewModel by viewModels()
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -35,7 +36,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MusicTheme {
-                MainScreen(viewModel)
+                AppRoot(viewModel, searchViewModel)
             }
         }
     }
@@ -45,10 +46,10 @@ class MainActivity : ComponentActivity() {
         handleShare(intent)
     }
 
-    /** Трек, которым поделились из YouTube / YouTube Music / SoundCloud. */
+    /** Ссылка, которой поделились из YouTube, YouTube Music, SoundCloud или Spotify. */
     private fun handleShare(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND) {
-            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { viewModel.add(it) }
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { viewModel.importLink(it, playIfSingle = true) }
         }
     }
 }

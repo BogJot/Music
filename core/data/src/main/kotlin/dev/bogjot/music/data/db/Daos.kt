@@ -1,0 +1,98 @@
+package dev.bogjot.music.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface TrackDao {
+
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE in_library = 1 AND (:query = '' OR search_text LIKE '%' || :query || '%')
+        ORDER BY added_at DESC
+        """,
+    )
+    fun observeLibrary(query: String): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE origin_service = :service AND origin_id = :originId LIMIT 1")
+    suspend fun findByOrigin(service: String, originId: String): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE playback_url = :url LIMIT 1")
+    suspend fun findByPlaybackUrl(url: String): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    suspend fun getById(id: Long): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE match_status = :status")
+    suspend fun withStatus(status: String): List<TrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(track: TrackEntity): Long
+
+    @Update
+    suspend fun update(track: TrackEntity)
+
+    @Query("UPDATE tracks SET in_library = :inLibrary, added_at = :addedAt WHERE id = :id")
+    suspend fun setInLibrary(id: Long, inLibrary: Boolean, addedAt: Long?)
+
+    @Query("UPDATE tracks SET last_played_at = :time, play_count = play_count + 1 WHERE id = :id")
+    suspend fun markPlayed(id: Long, time: Long)
+}
+
+@Dao
+interface PlaylistDao {
+
+    @Query(
+        """
+        SELECT p.id AS id, p.name AS name, COUNT(pt.track_id) AS track_count,
+            (SELECT t.artwork_url FROM playlist_tracks pt2
+                JOIN tracks t ON t.id = pt2.track_id
+                WHERE pt2.playlist_id = p.id AND t.artwork_url IS NOT NULL
+                ORDER BY pt2.position LIMIT 1) AS cover_url
+        FROM playlists p
+        LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+        GROUP BY p.id
+        ORDER BY p.updated_at DESC
+        """,
+    )
+    fun observeSummaries(): Flow<List<PlaylistSummaryRow>>
+
+    @Query("SELECT * FROM playlists WHERE id = :id")
+    fun observe(id: Long): Flow<PlaylistEntity?>
+
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        JOIN playlist_tracks pt ON pt.track_id = t.id
+        WHERE pt.playlist_id = :playlistId
+        ORDER BY pt.position
+        """,
+    )
+    fun observeTracks(playlistId: Long): Flow<List<TrackEntity>>
+
+    @Insert
+    suspend fun insert(playlist: PlaylistEntity): Long
+
+    @Query("UPDATE playlists SET name = :name, updated_at = :time WHERE id = :id")
+    suspend fun rename(id: Long, name: String, time: Long)
+
+    @Query("UPDATE playlists SET updated_at = :time WHERE id = :id")
+    suspend fun touch(id: Long, time: Long)
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = :playlistId")
+    suspend fun maxPosition(playlistId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addTracks(items: List<PlaylistTrackEntity>)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlist_id = :playlistId AND track_id = :trackId")
+    suspend fun removeTrack(playlistId: Long, trackId: Long)
+}

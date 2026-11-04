@@ -1,0 +1,182 @@
+package dev.bogjot.music.data
+
+import androidx.room.withTransaction
+import dev.bogjot.music.data.db.MusicDatabase
+import dev.bogjot.music.data.db.PlaylistEntity
+import dev.bogjot.music.data.db.PlaylistTrackEntity
+import dev.bogjot.music.data.db.TrackEntity
+import dev.bogjot.music.domain.TextNormalizer
+import dev.bogjot.music.sources.api.ServiceId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/** Насколько надёжно найден звук для трека. */
+enum class MatchStatus {
+    /** Трек сам с YouTube/SoundCloud — играем как есть. */
+    ORIGIN,
+
+    /** Пара на YouTube найдена уверенно. */
+    AUTO,
+
+    /** Пара найдена, но не уверенно — стоит проверить на слух. */
+    UNCERTAIN,
+
+    /** Ещё ищем пару на YouTube. */
+    PENDING,
+
+    /** Не нашли ничего похожего. */
+    NOT_FOUND,
+}
+
+data class Track(
+    val id: Long,
+    val title: String,
+    val artist: String,
+    val album: String?,
+    val durationMs: Long?,
+    val artworkUrl: String?,
+    val playbackUrl: String?,
+    val matchStatus: MatchStatus,
+    val originService: String,
+    val inLibrary: Boolean,
+) {
+    val isPlayable: Boolean get() = playbackUrl != null
+}
+
+data class Playlist(val id: Long, val name: String, val sourceUrl: String?)
+
+data class PlaylistSummary(val id: Long, val name: String, val trackCount: Int, val coverUrl: String?)
+
+/** Данные для сохранения трека. */
+data class NewTrack(
+    val title: String,
+    val artist: String,
+    val album: String?,
+    val durationMs: Long?,
+    val artworkUrl: String?,
+    val originService: ServiceId,
+    val originId: String,
+    val playbackUrl: String?,
+    val matchStatus: MatchStatus,
+)
+
+/** Библиотека и плейлисты: всё хранится на телефоне в базе Room. */
+class LibraryRepository(private val db: MusicDatabase) {
+
+    private val tracks = db.trackDao()
+    private val playlists = db.playlistDao()
+
+    fun observeLibrary(query: String): Flow<List<Track>> =
+        tracks.observeLibrary(TextNormalizer.normalize(query)).map { list -> list.map { it.toModel() } }
+
+    fun observePlaylists(): Flow<List<PlaylistSummary>> =
+        playlists.observeSummaries().map { rows ->
+            rows.map { PlaylistSummary(it.id, it.name, it.trackCount, it.coverUrl) }
+        }
+
+    fun observePlaylist(id: Long): Flow<Playlist?> =
+        playlists.observe(id).map { it?.let { p -> Playlist(p.id, p.name, p.sourceUrl) } }
+
+    fun observePlaylistTracks(id: Long): Flow<List<Track>> =
+        playlists.observeTracks(id).map { list -> list.map { it.toModel() } }
+
+    /**
+     * Сохраняет трек (или находит уже сохранённый такой же) и возвращает его id.
+     * [addToLibrary] — показывать ли трек в «Моих треках».
+     */
+    suspend fun saveTrack(track: NewTrack, addToLibrary: Boolean = true): Long = db.withTransaction {
+        val now = System.currentTimeMillis()
+        val existing = tracks.findByOrigin(track.originService.name, track.originId)
+            ?: track.playbackUrl?.let { tracks.findByPlaybackUrl(it) }
+        if (existing != null) {
+            if (addToLibrary && !existing.inLibrary) tracks.setInLibrary(existing.id, true, now)
+            if (existing.playbackUrl == null && track.playbackUrl != null) {
+                tracks.update(
+                    existing.copy(
+                        playbackUrl = track.playbackUrl,
+                        matchStatus = track.matchStatus.name,
+                        artworkUrl = existing.artworkUrl ?: track.artworkUrl,
+                    ),
+                )
+            }
+            existing.id
+        } else {
+            tracks.insert(
+                TrackEntity(
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                    artworkUrl = track.artworkUrl,
+                    originService = track.originService.name,
+                    originId = track.originId,
+                    playbackUrl = track.playbackUrl,
+                    matchStatus = track.matchStatus.name,
+                    matchKey = TextNormalizer.matchKey(track.title, track.artist),
+                    searchText = TextNormalizer.searchText(track.title, track.artist, track.album),
+                    inLibrary = addToLibrary,
+                    addedAt = if (addToLibrary) now else null,
+                ),
+            )
+        }
+    }
+
+    suspend fun getTrack(id: Long): Track? = tracks.getById(id)?.toModel()
+
+    suspend fun removeFromLibrary(trackId: Long) = tracks.setInLibrary(trackId, false, null)
+
+    suspend fun tracksWithStatus(status: MatchStatus): List<Track> =
+        tracks.withStatus(status.name).map { it.toModel() }
+
+    /** Записать результат поиска пары на YouTube. */
+    suspend fun applyMatch(trackId: Long, playbackUrl: String?, artworkUrl: String?, status: MatchStatus) {
+        val existing = tracks.getById(trackId) ?: return
+        tracks.update(
+            existing.copy(
+                playbackUrl = playbackUrl,
+                artworkUrl = existing.artworkUrl ?: artworkUrl,
+                matchStatus = status.name,
+            ),
+        )
+    }
+
+    suspend fun markPlayed(trackId: Long) = tracks.markPlayed(trackId, System.currentTimeMillis())
+
+    suspend fun createPlaylist(name: String, sourceUrl: String? = null): Long {
+        val now = System.currentTimeMillis()
+        return playlists.insert(PlaylistEntity(name = name.trim(), sourceUrl = sourceUrl, createdAt = now, updatedAt = now))
+    }
+
+    suspend fun renamePlaylist(id: Long, name: String) =
+        playlists.rename(id, name.trim(), System.currentTimeMillis())
+
+    suspend fun deletePlaylist(id: Long) = playlists.delete(id)
+
+    /** Добавить треки в конец плейлиста (уже имеющиеся пропускаются). */
+    suspend fun addToPlaylist(playlistId: Long, trackIds: List<Long>) = db.withTransaction {
+        val now = System.currentTimeMillis()
+        var position = playlists.maxPosition(playlistId)
+        playlists.addTracks(
+            trackIds.distinct().map { PlaylistTrackEntity(playlistId, it, ++position, now) },
+        )
+        playlists.touch(playlistId, now)
+    }
+
+    suspend fun removeFromPlaylist(playlistId: Long, trackId: Long) {
+        playlists.removeTrack(playlistId, trackId)
+        playlists.touch(playlistId, System.currentTimeMillis())
+    }
+
+    private fun TrackEntity.toModel() = Track(
+        id = id,
+        title = title,
+        artist = artist,
+        album = album,
+        durationMs = durationMs,
+        artworkUrl = artworkUrl,
+        playbackUrl = playbackUrl,
+        matchStatus = runCatching { MatchStatus.valueOf(matchStatus) }.getOrDefault(MatchStatus.ORIGIN),
+        originService = originService,
+        inLibrary = inLibrary,
+    )
+}

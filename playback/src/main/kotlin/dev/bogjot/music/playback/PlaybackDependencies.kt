@@ -10,8 +10,15 @@ import okhttp3.OkHttpClient
 interface PlaybackDependencies {
     val streamResolver: StreamResolver
     val okHttpClient: OkHttpClient
+    val playbackEvents: PlaybackEvents
 
     interface Provider {
         val playbackDependencies: PlaybackDependencies
     }
+}
+
+/** События плеера, которые нужны приложению (например, для истории прослушиваний). */
+fun interface PlaybackEvents {
+    /** Трек из библиотеки начал играть. */
+    fun onTrackStarted(trackId: Long)
 }

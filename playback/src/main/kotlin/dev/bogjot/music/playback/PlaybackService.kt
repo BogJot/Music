@@ -32,6 +32,8 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var resolver: StreamResolver
+    private lateinit var events: PlaybackEvents
+    private var startReportedForCurrent = false
 
     /** Треки, для которых уже один раз обновляли протухшую ссылку (чтобы не зациклиться). */
     private val refreshedAfterExpiry = mutableSetOf<String>()
@@ -42,6 +44,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val deps = (application as PlaybackDependencies.Provider).playbackDependencies
         resolver = deps.streamResolver
+        events = deps.playbackEvents
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(ResolvingMediaSourceFactory(deps.streamResolver, deps.okHttpClient, scope))
@@ -95,10 +98,19 @@ class PlaybackService : MediaSessionService() {
 
     private inner class PlayerListener(private val player: Player) : Player.Listener {
 
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            startReportedForCurrent = false
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 consecutiveFailures = 0
-                player.currentMediaItem?.let { refreshedAfterExpiry.remove(it.mediaId) }
+                val item = player.currentMediaItem
+                item?.let { refreshedAfterExpiry.remove(it.mediaId) }
+                if (!startReportedForCurrent) {
+                    startReportedForCurrent = true
+                    PlaybackContract.trackIdOf(item)?.let { id -> runCatching { events.onTrackStarted(id) } }
+                }
             }
         }
 

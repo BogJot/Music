@@ -1,0 +1,175 @@
+package dev.bogjot.music.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.bogjot.music.MainViewModel
+import dev.bogjot.music.R
+import dev.bogjot.music.player.PlayerUiState
+
+/** Большой экран плеера: обложка, ползунок, кнопки и очередь. */
+@Composable
+fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> Unit) {
+    val player = main.player
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { AppIcon(R.drawable.ic_down, "Свернуть") }
+                Text(
+                    "Сейчас играет",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.size(48.dp))
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 24.dp)) {
+                Artwork(
+                    url = state.artworkUri,
+                    size = 360.dp,
+                    corner = 16.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f),
+                )
+                Text(
+                    state.title ?: "—",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+                Text(
+                    if (state.isBuffering) "Загрузка…" else state.artist.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                var dragging by remember { mutableStateOf(false) }
+                var dragValue by remember { mutableFloatStateOf(0f) }
+                val duration = state.durationMs.coerceAtLeast(1).toFloat()
+                Slider(
+                    value = if (dragging) dragValue else state.positionMs.toFloat().coerceIn(0f, duration),
+                    onValueChange = {
+                        dragging = true
+                        dragValue = it
+                    },
+                    onValueChangeFinished = {
+                        player.seekTo(dragValue.toLong())
+                        dragging = false
+                    },
+                    valueRange = 0f..duration,
+                    enabled = state.durationMs > 0,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+                Row {
+                    Text(formatTime(if (dragging) dragValue.toLong() else state.positionMs), style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatTime(state.durationMs), style = MaterialTheme.typography.labelMedium)
+                }
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = player::toggleShuffle,
+                        colors = if (state.shuffle) {
+                            IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        },
+                    ) { AppIcon(R.drawable.ic_shuffle, if (state.shuffle) "Перемешивание включено" else "Перемешать") }
+                    IconButton(onClick = player::previous, modifier = Modifier.size(56.dp)) {
+                        AppIcon(R.drawable.ic_prev, "Предыдущий", Modifier.size(32.dp))
+                    }
+                    FilledIconButton(onClick = player::playPause, modifier = Modifier.size(72.dp)) {
+                        AppIcon(
+                            if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                            "Пауза или играть",
+                            Modifier.size(40.dp),
+                        )
+                    }
+                    IconButton(onClick = player::next, modifier = Modifier.size(56.dp)) {
+                        AppIcon(R.drawable.ic_next, "Следующий", Modifier.size(32.dp))
+                    }
+                    Spacer(Modifier.size(48.dp))
+                }
+            }
+        }
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 12.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(R.drawable.ic_queue, null)
+                Text(
+                    "Очередь · ${tracksCount(state.queue.size)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 8.dp),
+                )
+                TextButton(onClick = {
+                    player.clear()
+                    onClose()
+                }) { Text("Очистить") }
+            }
+        }
+        itemsIndexed(state.queue) { index, entry ->
+            TrackRow(
+                title = entry.title,
+                subtitle = entry.artist,
+                artworkUrl = entry.artworkUri,
+                durationMs = null,
+                highlighted = index == state.currentIndex,
+                onClick = { player.playAt(index) },
+                modifier = Modifier.padding(horizontal = 8.dp),
+                menu = { close ->
+                    MenuItem("Убрать из очереди") { close(); player.remove(index) }
+                },
+            )
+        }
+    }
+}

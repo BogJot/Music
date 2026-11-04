@@ -1,6 +1,7 @@
 package dev.bogjot.music.playback
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 
@@ -15,6 +16,9 @@ object PlaybackContract {
     /** Ключ в extras сессии: текст последней ошибки воспроизведения (или отсутствует). */
     const val EXTRA_LAST_ERROR = "dev.bogjot.music.LAST_ERROR"
 
+    /** Ключ в extras метаданных: id трека в библиотеке (если трек оттуда). */
+    const val EXTRA_TRACK_ID = "dev.bogjot.music.TRACK_ID"
+
     private const val SCHEME = "music"
 
     fun buildMediaItem(
@@ -23,6 +27,7 @@ object PlaybackContract {
         artist: String?,
         artworkUrl: String?,
         durationMs: Long?,
+        trackId: Long? = null,
     ): MediaItem = withPlaybackUri(
         MediaItem.Builder()
             .setMediaId(source)
@@ -35,10 +40,15 @@ object PlaybackContract {
                     .setIsPlayable(true)
                     .setIsBrowsable(false)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                    .setExtras(trackId?.let { Bundle().apply { putLong(EXTRA_TRACK_ID, it) } })
                     .build(),
             )
             .build(),
     )
+
+    /** id трека в библиотеке или null. */
+    fun trackIdOf(item: MediaItem?): Long? =
+        item?.mediaMetadata?.extras?.takeIf { it.containsKey(EXTRA_TRACK_ID) }?.getLong(EXTRA_TRACK_ID)
 
     /**
      * Плееру нужен хоть какой-то URI у элемента очереди. Ставим условный адрес

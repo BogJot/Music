@@ -26,10 +26,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Тесты
-        run: ./gradlew --no-daemon :sources:newpipe:test
+        run: ./gradlew --no-daemon :core:domain:test :sources:newpipe:test :sources:spotify-link:test
 
       - name: Сборка
         run: ./gradlew --no-daemon :app:assembleRelease
+
+      # Проверки с настоящими YouTube Music, SoundCloud и Spotify. Не останавливают сборку:
+      # с серверов GitHub YouTube иногда просит капчу, это не ошибка приложения.
+      - name: Живые проверки сервисов
+        continue-on-error: true
+        run: ./gradlew --no-daemon :sources:spotify-link:test :sources:newpipe:test -Plive=true
+
+      - name: Схема базы данных
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-schemas
+          path: core/data/schemas
+          if-no-files-found: ignore
 
       - name: Подготовка файла
         run: cp app/build/outputs/apk/release/app-release.apk Music.apk

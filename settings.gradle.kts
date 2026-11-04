@@ -29,5 +29,8 @@ rootProject.name = "Music"
 
 include(":app")
 include(":playback")
+include(":core:domain")
+include(":core:data")
 include(":sources:api")
 include(":sources:newpipe")
+include(":sources:spotify-link")

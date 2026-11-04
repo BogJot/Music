@@ -20,10 +20,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-data class QueueEntry(val title: String, val artist: String)
+data class QueueEntry(val mediaId: String, val title: String, val artist: String, val artworkUri: String?)
 
 data class PlayerUiState(
     val connected: Boolean = false,
+    val mediaId: String? = null,
     val title: String? = null,
     val artist: String? = null,
     val artworkUri: String? = null,
@@ -31,10 +32,13 @@ data class PlayerUiState(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
+    val shuffle: Boolean = false,
     val queue: List<QueueEntry> = emptyList(),
     val currentIndex: Int = -1,
     val lastError: String? = null,
-)
+) {
+    val hasMedia: Boolean get() = queue.isNotEmpty()
+}
 
 /** Подключение интерфейса к фоновому плееру (PlaybackService) через MediaController. */
 class PlayerConnection(context: Context, scope: CoroutineScope) {
@@ -53,8 +57,13 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
         if (c != null) action(c) else pending += action
     }
 
+    private var queueCache: List<QueueEntry> = emptyList()
+
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) {
+                rebuildQueue()
+            }
             refresh()
         }
     }
@@ -77,6 +86,7 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
                     pending.forEach { it(c) }
                     pending.clear()
                 }
+                rebuildQueue()
                 refresh()
             },
             ContextCompat.getMainExecutor(context),
@@ -90,15 +100,21 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
         }
     }
 
+    private fun rebuildQueue() {
+        val c = controller ?: return
+        queueCache = (0 until c.mediaItemCount).map { i ->
+            val item = c.getMediaItemAt(i)
+            val m = item.mediaMetadata
+            QueueEntry(item.mediaId, m.title?.toString() ?: "…", m.artist?.toString().orEmpty(), m.artworkUri?.toString())
+        }
+    }
+
     private fun refresh() {
         val c = controller ?: return
         val meta = c.mediaMetadata
-        val queue = (0 until c.mediaItemCount).map { i ->
-            val m = c.getMediaItemAt(i).mediaMetadata
-            QueueEntry(m.title?.toString() ?: "…", m.artist?.toString().orEmpty())
-        }
         _state.value = PlayerUiState(
             connected = true,
+            mediaId = c.currentMediaItem?.mediaId,
             title = meta.title?.toString(),
             artist = meta.artist?.toString(),
             artworkUri = meta.artworkUri?.toString(),
@@ -106,61 +122,92 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
             isBuffering = c.playbackState == Player.STATE_BUFFERING,
             positionMs = c.currentPosition.coerceAtLeast(0),
             durationMs = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0,
-            queue = queue,
+            shuffle = c.shuffleModeEnabled,
+            queue = queueCache,
             currentIndex = c.currentMediaItemIndex,
             lastError = c.sessionExtras.getString(PlaybackContract.EXTRA_LAST_ERROR),
         )
     }
 
-    /** Добавить в конец очереди; если ничего не играет — сразу начать. */
-    fun add(item: MediaItem) = withController { c ->
-        val wasEmpty = c.mediaItemCount == 0
-        val idleOrEnded = c.playbackState == Player.STATE_IDLE || c.playbackState == Player.STATE_ENDED
-        c.addMediaItem(item)
-        if (wasEmpty || idleOrEnded) {
-            if (!wasEmpty) c.seekTo(c.mediaItemCount - 1, 0)
-            c.prepare()
-            c.play()
-        }
+    private fun MediaController.start() {
+        if (playbackState == Player.STATE_IDLE) prepare()
+        play()
     }
 
-    fun playPause() {
-        val c = controller ?: return
-        if (c.isPlaying) {
-            c.pause()
-        } else {
-            if (c.playbackState == Player.STATE_IDLE) c.prepare()
-            if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition()
-            c.play()
-        }
-    }
-
-    fun next() {
-        controller?.seekToNext()
-    }
-
-    fun previous() {
-        controller?.seekToPrevious()
-    }
-
-    fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs)
-    }
-
-    fun playAt(index: Int) {
-        val c = controller ?: return
-        c.seekTo(index, 0)
-        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+    /** Заменить очередь списком и начать с [startIndex]. */
+    fun playList(items: List<MediaItem>, startIndex: Int = 0, shuffle: Boolean = false) = withController { c ->
+        if (items.isEmpty()) return@withController
+        c.shuffleModeEnabled = shuffle
+        val start = if (shuffle) items.indices.random() else startIndex.coerceIn(items.indices)
+        c.setMediaItems(items, start, 0)
+        c.prepare()
         c.play()
     }
 
-    fun remove(index: Int) {
-        controller?.removeMediaItem(index)
+    /** Сыграть сейчас, не теряя очередь: трек встаёт следующим, и плеер переходит на него. */
+    fun playNow(item: MediaItem) = withController { c ->
+        if (c.mediaItemCount == 0) {
+            c.setMediaItem(item)
+            c.prepare()
+            c.play()
+            return@withController
+        }
+        val index = c.currentMediaItemIndex + 1
+        c.addMediaItem(index, item)
+        c.seekTo(index, 0)
+        c.start()
     }
 
-    fun clear() {
-        controller?.clearMediaItems()
+    /** Поставить следующим после текущего. */
+    fun playNext(item: MediaItem) = withController { c ->
+        if (c.mediaItemCount == 0) {
+            c.setMediaItem(item)
+            c.prepare()
+            c.play()
+        } else {
+            c.addMediaItem(c.currentMediaItemIndex + 1, item)
+        }
     }
+
+    /** Добавить в конец очереди; если ничего не играет — сразу начать. */
+    fun enqueue(item: MediaItem) = withController { c ->
+        val wasEmpty = c.mediaItemCount == 0
+        val ended = c.playbackState == Player.STATE_ENDED
+        c.addMediaItem(item)
+        if (wasEmpty || ended) {
+            if (!wasEmpty) c.seekTo(c.mediaItemCount - 1, 0)
+            c.start()
+        }
+    }
+
+    fun playPause() = withController { c ->
+        if (c.isPlaying) {
+            c.pause()
+        } else {
+            if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition()
+            c.start()
+        }
+    }
+
+    fun next() = withController { it.seekToNext() }
+
+    fun previous() = withController { it.seekToPrevious() }
+
+    fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs) }
+
+    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+
+    fun playAt(index: Int) = withController { c ->
+        if (index !in 0 until c.mediaItemCount) return@withController
+        c.seekTo(index, 0)
+        c.start()
+    }
+
+    fun remove(index: Int) = withController { c ->
+        if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
+    }
+
+    fun clear() = withController { it.clearMediaItems() }
 
     fun release() {
         controller?.removeListener(playerListener)

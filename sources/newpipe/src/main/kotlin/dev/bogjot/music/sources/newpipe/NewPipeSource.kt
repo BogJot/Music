@@ -2,10 +2,14 @@ package dev.bogjot.music.sources.newpipe
 
 import dev.bogjot.music.sources.api.ExternalRef
 import dev.bogjot.music.sources.api.HttpProfile
+import dev.bogjot.music.sources.api.LinkResolver
+import dev.bogjot.music.sources.api.LinkedCollection
 import dev.bogjot.music.sources.api.MetadataProvider
 import dev.bogjot.music.sources.api.PlaybackSource
 import dev.bogjot.music.sources.api.RemoteTrack
 import dev.bogjot.music.sources.api.ResolvedStream
+import dev.bogjot.music.sources.api.SearchProvider
+import dev.bogjot.music.sources.api.SearchSource
 import dev.bogjot.music.sources.api.ServiceId
 import dev.bogjot.music.sources.api.SourceException
 import dev.bogjot.music.sources.api.StreamResolver
@@ -36,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap
  * YouTube, YouTube Music и SoundCloud через NewPipeExtractor.
  * Всё, что связано с NewPipe, живёт только в этом модуле.
  */
-class NewPipeSource private constructor() : StreamResolver, MetadataProvider {
+class NewPipeSource private constructor() : StreamResolver, MetadataProvider, SearchProvider, LinkResolver {
 
     private class CacheEntry(val stream: ResolvedStream, val validUntilMs: Long)
 
@@ -56,6 +60,38 @@ class NewPipeSource private constructor() : StreamResolver, MetadataProvider {
     }
 
     override suspend fun getTrack(input: String): RemoteTrack = resolve(input).track
+
+    override suspend fun search(query: String, source: SearchSource): List<RemoteTrack> =
+        withContext(Dispatchers.IO) {
+            try {
+                NewPipeCatalog.search(query, source)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                throw mapError(e)
+            }
+        }
+
+    override fun supportsLink(input: String): Boolean {
+        val url = InputParser.normalize(input) ?: return false
+        return try {
+            val service = NewPipe.getServiceByUrl(url)
+            service.serviceId == ServiceList.YouTube.serviceId || service.serviceId == ServiceList.SoundCloud.serviceId
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    override suspend fun resolveLink(input: String): LinkedCollection = withContext(Dispatchers.IO) {
+        val url = InputParser.normalize(input) ?: throw SourceException.Unsupported(input)
+        try {
+            NewPipeCatalog.resolveLink(url) { resolve(it).track }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw mapError(e)
+        }
+    }
 
     override suspend fun resolve(input: String): ResolvedStream = withContext(Dispatchers.IO) {
         val url = InputParser.normalize(input) ?: throw SourceException.Unsupported(input)
@@ -173,7 +209,7 @@ class NewPipeSource private constructor() : StreamResolver, MetadataProvider {
         return "$format · $bitrate · $kind"
     }
 
-    private fun mapError(e: Throwable): SourceException = when (e) {
+    internal fun mapError(e: Throwable): SourceException = when (e) {
         is SourceException -> e
         is ReCaptchaException -> SourceException.RateLimited(e)
         is ContentNotAvailableException -> SourceException.Unavailable(e.message ?: "без объяснения", e)

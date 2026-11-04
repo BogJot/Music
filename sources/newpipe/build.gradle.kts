@@ -23,4 +23,15 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.junit)
+    testImplementation(project(":core:domain"))
+    testImplementation(project(":sources:spotify-link"))
+}
+
+tasks.test {
+    // Проверки с настоящими YouTube/Spotify запускаются только по флагу -Plive=true (в CI).
+    systemProperty("live", providers.gradleProperty("live").getOrElse("false"))
+    testLogging {
+        showStandardStreams = true
+        events("passed", "skipped", "failed")
+    }
 }

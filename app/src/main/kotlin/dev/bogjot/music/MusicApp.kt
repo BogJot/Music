@@ -1,10 +1,22 @@
 package dev.bogjot.music
 
 import android.app.Application
+import android.content.Context
+import dev.bogjot.music.data.LibraryRepository
+import dev.bogjot.music.data.db.MusicDatabase
+import dev.bogjot.music.domain.TrackMatcher
+import dev.bogjot.music.library.ImportManager
 import dev.bogjot.music.playback.PlaybackDependencies
+import dev.bogjot.music.playback.PlaybackEvents
 import dev.bogjot.music.sources.api.MetadataProvider
+import dev.bogjot.music.sources.api.SearchProvider
 import dev.bogjot.music.sources.api.StreamResolver
 import dev.bogjot.music.sources.newpipe.NewPipeSource
+import dev.bogjot.music.sources.spotify.SpotifyLinkResolver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -18,12 +30,17 @@ class MusicApp : Application(), PlaybackDependencies.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        graph = AppGraph()
+        graph = AppGraph(this)
+        // Если в прошлый раз поиск пар для Spotify-треков не закончился — продолжаем.
+        graph.importManager.ensureMatching()
     }
 }
 
 /** Все общие объекты приложения в одном месте (простая ручная «инъекция зависимостей»). */
-class AppGraph : PlaybackDependencies {
+class AppGraph(context: Context) : PlaybackDependencies {
+
+    /** Задачи, которые живут столько же, сколько приложение (импорт, история). */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -31,7 +48,24 @@ class AppGraph : PlaybackDependencies {
         .build()
 
     private val newPipe: NewPipeSource = NewPipeSource.create(okHttpClient)
+    private val spotify = SpotifyLinkResolver(okHttpClient)
 
     override val streamResolver: StreamResolver get() = newPipe
     val metadataProvider: MetadataProvider get() = newPipe
+    val searchProvider: SearchProvider get() = newPipe
+
+    val database: MusicDatabase = MusicDatabase.create(context)
+    val library = LibraryRepository(database)
+    val matcher = TrackMatcher(newPipe)
+
+    val importManager = ImportManager(
+        scope = appScope,
+        library = library,
+        resolvers = listOf(spotify, newPipe),
+        matcher = matcher,
+    )
+
+    override val playbackEvents = PlaybackEvents { trackId ->
+        appScope.launch { runCatching { library.markPlayed(trackId) } }
+    }
 }

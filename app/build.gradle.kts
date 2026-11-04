@@ -80,7 +80,9 @@ kotlin {
 
 dependencies {
     implementation(project(":playback"))
+    implementation(project(":core:data"))
     implementation(project(":sources:newpipe"))
+    implementation(project(":sources:spotify-link"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

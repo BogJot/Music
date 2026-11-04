@@ -1,0 +1,136 @@
+package dev.bogjot.music.sources.newpipe
+
+import dev.bogjot.music.sources.api.ExternalRef
+import dev.bogjot.music.sources.api.LinkedCollection
+import dev.bogjot.music.sources.api.LinkedTrack
+import dev.bogjot.music.sources.api.RemoteTrack
+import dev.bogjot.music.sources.api.SearchSource
+import dev.bogjot.music.sources.api.ServiceId
+import dev.bogjot.music.sources.api.SourceException
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.StreamingService
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.services.soundcloud.linkHandler.SoundcloudSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
+
+/** Поиск и чтение плейлистов через NewPipeExtractor. Вызывается из [NewPipeSource] в фоновом потоке. */
+internal object NewPipeCatalog {
+
+    /** Сколько треков плейлиста читать максимум (защита от бесконечных «миксов»). */
+    private const val MAX_PLAYLIST_ITEMS = 1000
+
+    fun search(query: String, source: SearchSource): List<RemoteTrack> {
+        val (service, filter) = when (source) {
+            SearchSource.YOUTUBE_MUSIC -> ServiceList.YouTube to YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
+            SearchSource.YOUTUBE -> ServiceList.YouTube to YoutubeSearchQueryHandlerFactory.VIDEOS
+            SearchSource.SOUNDCLOUD -> ServiceList.SoundCloud to SoundcloudSearchQueryHandlerFactory.TRACKS
+        }
+        val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
+        val info = SearchInfo.getInfo(service, handler)
+        val isMusicSearch = source == SearchSource.YOUTUBE_MUSIC
+        return info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .filter { it.isUsableTrack() }
+            .map { it.toRemoteTrack(service, artistIsUploader = isMusicSearch) }
+    }
+
+    suspend fun resolveLink(
+        url: String,
+        resolveTrack: suspend (String) -> RemoteTrack,
+    ): LinkedCollection {
+        if (url.contains("list=LM") || url.contains("list=LL")) {
+            throw SourceException.Unavailable(
+                "«Понравившиеся» всегда закрыты — по ссылке их не прочитать. " +
+                    "Их перенесём через выгрузку Google на следующем шаге.",
+            )
+        }
+        val service = NewPipe.getServiceByUrl(url)
+        return when (service.getLinkTypeByUrl(url)) {
+            StreamingService.LinkType.STREAM -> {
+                val track = resolveTrack(url)
+                LinkedCollection(
+                    kind = LinkedCollection.Kind.TRACK,
+                    title = null,
+                    tracks = listOf(track.toLinked()),
+                )
+            }
+            StreamingService.LinkType.PLAYLIST -> readPlaylist(service, url)
+            else -> throw SourceException.Unsupported(url)
+        }
+    }
+
+    private fun readPlaylist(service: StreamingService, url: String): LinkedCollection {
+        val info = try {
+            PlaylistInfo.getInfo(service, url)
+        } catch (e: ContentNotAvailableException) {
+            throw SourceException.Unavailable(
+                "плейлист закрытый или удалён. Откройте его в YouTube Music → «Изменить» → доступ «По ссылке».",
+                e,
+            )
+        }
+        val items = info.relatedItems.toMutableList()
+        var hasNext = info.hasNextPage()
+        var page = info.nextPage
+        while (hasNext && items.size < MAX_PLAYLIST_ITEMS) {
+            val next = PlaylistInfo.getMoreItems(service, url, page)
+            items += next.items
+            hasNext = next.hasNextPage()
+            page = next.nextPage
+        }
+        val tracks = items
+            .filter { it.isUsableTrack() }
+            .distinctBy { it.url }
+            .take(MAX_PLAYLIST_ITEMS)
+            .map { it.toRemoteTrack(service, artistIsUploader = false).toLinked() }
+        return LinkedCollection(
+            kind = LinkedCollection.Kind.PLAYLIST,
+            title = info.name,
+            tracks = tracks,
+            truncated = hasNext,
+        )
+    }
+
+    private fun StreamInfoItem.isUsableTrack(): Boolean =
+        streamType != StreamType.LIVE_STREAM &&
+            streamType != StreamType.AUDIO_LIVE_STREAM &&
+            !isShortFormContent &&
+            !url.isNullOrBlank()
+
+    private fun StreamInfoItem.toRemoteTrack(service: StreamingService, artistIsUploader: Boolean): RemoteTrack {
+        val uploader = uploaderName.orEmpty()
+        val (artist, title) = if (artistIsUploader) {
+            // В поиске YouTube Music «загрузивший» — это и есть исполнитель(и) песни.
+            uploader.removeSuffix(" - Topic") to name.orEmpty()
+        } else {
+            TitleParser.split(name.orEmpty(), uploader)
+        }
+        val serviceId = when {
+            service.serviceId == ServiceList.SoundCloud.serviceId -> ServiceId.SOUNDCLOUD
+            url.contains("music.youtube.com") -> ServiceId.YOUTUBE_MUSIC
+            else -> ServiceId.YOUTUBE
+        }
+        val id = runCatching { service.streamLHFactory.getId(url) }.getOrNull() ?: url
+        return RemoteTrack(
+            ref = ExternalRef(serviceId, id, url),
+            title = title,
+            artist = artist,
+            durationMs = duration.takeIf { it > 0 }?.times(1000),
+            artworkUrl = thumbnails.maxByOrNull { it.height }?.url,
+        )
+    }
+
+    private fun RemoteTrack.toLinked() = LinkedTrack(
+        origin = ref,
+        title = title,
+        artist = artist,
+        album = null,
+        durationMs = durationMs,
+        artworkUrl = artworkUrl,
+        playable = true,
+    )
+}
