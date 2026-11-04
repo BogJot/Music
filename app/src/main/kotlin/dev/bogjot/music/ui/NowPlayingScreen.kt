@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.bogjot.music.MainViewModel
 import dev.bogjot.music.R
 import dev.bogjot.music.player.PlayerUiState
@@ -113,6 +114,23 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     Text(formatTime(state.durationMs), style = MaterialTheme.typography.labelMedium)
                 }
 
+                // «Нравится / не нравится»: в ленте влияет на следующие подборки.
+                val radio by main.radioState.collectAsStateWithLifecycle()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (radio.active) {
+                        Text("∞ ${radio.title}", color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        RoundButton(R.drawable.ic_thumb_down, "Не нравится", main::dislikeCurrent, size = 44.dp)
+                        Spacer(Modifier.size(12.dp))
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    RoundButton(R.drawable.ic_thumb_up, "Нравится", main::likeCurrent, size = 44.dp)
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()

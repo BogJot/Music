@@ -132,6 +132,11 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
         }
     }
 
+    val versionTarget by main.versionTarget.collectAsStateWithLifecycle()
+    versionTarget?.let { track ->
+        VersionDialog(track, main, onDismiss = { main.versionTarget.value = null })
+    }
+
     if (linkDialog) {
         TextInputDialog(
             title = "Добавить по ссылке",

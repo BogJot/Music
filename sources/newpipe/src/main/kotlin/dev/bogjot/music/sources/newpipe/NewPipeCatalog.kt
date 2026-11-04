@@ -30,10 +30,11 @@ internal object NewPipeCatalog {
             SearchSource.YOUTUBE_MUSIC -> ServiceList.YouTube to YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
             SearchSource.YOUTUBE -> ServiceList.YouTube to YoutubeSearchQueryHandlerFactory.VIDEOS
             SearchSource.SOUNDCLOUD -> ServiceList.SoundCloud to SoundcloudSearchQueryHandlerFactory.TRACKS
+            SearchSource.YOUTUBE_MUSIC_VIDEOS -> ServiceList.YouTube to YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS
         }
         val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
         val info = SearchInfo.getInfo(service, handler)
-        val isMusicSearch = source == SearchSource.YOUTUBE_MUSIC
+        val isMusicSearch = source == SearchSource.YOUTUBE_MUSIC || source == SearchSource.YOUTUBE_MUSIC_VIDEOS
         return info.relatedItems
             .filterIsInstance<StreamInfoItem>()
             .filter { it.isUsableTrack() }
@@ -49,6 +50,34 @@ internal object NewPipeCatalog {
             .filter { it.isUsableTrack() && it.duration in 60L..900L }
             .distinctBy { it.url }
             .map { it.toRemoteTrack(service, artistIsUploader = false) }
+    }
+
+    /** Микс YouTube Music («радио») по треку: плейлист RDAMVM<id>. */
+    fun radio(url: String): List<RemoteTrack> {
+        val service = ServiceList.YouTube
+        val id = service.streamLHFactory.getId(url)
+        val mixUrl = "https://music.youtube.com/watch?v=$id&list=RDAMVM$id"
+        val info = PlaylistInfo.getInfo(service, mixUrl)
+        val items = info.relatedItems.toMutableList()
+        var hasNext = info.hasNextPage()
+        var page = info.nextPage
+        var pages = 0
+        while (hasNext && items.size < 60 && pages < 3) {
+            val next = PlaylistInfo.getMoreItems(service, mixUrl, page)
+            items += next.items
+            hasNext = next.hasNextPage()
+            page = next.nextPage
+            pages++
+        }
+        return items
+            .filter { it.isUsableTrack() && (it.duration <= 0 || it.duration in 60L..900L) }
+            .distinctBy { it.url }
+            .map { it.toRemoteTrack(service, artistIsUploader = false) }
+            .map { t ->
+                // Играем и запоминаем как трек YouTube Music.
+                val musicUrl = "https://music.youtube.com/watch?v=${t.ref.id}"
+                t.copy(ref = t.ref.copy(service = dev.bogjot.music.sources.api.ServiceId.YOUTUBE_MUSIC, url = musicUrl))
+            }
     }
 
     suspend fun resolveLink(

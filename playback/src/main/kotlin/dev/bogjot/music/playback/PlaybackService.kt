@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Фоновый плеер. Media3 сам показывает уведомление в шторке и на экране блокировки
@@ -32,8 +33,11 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var resolver: StreamResolver
     private lateinit var events: PlaybackEvents
+    private lateinit var extender: QueueExtender
+    private var extending = false
     private var startReportedForCurrent = false
 
     /** Треки, для которых уже один раз обновляли протухшую ссылку (чтобы не зациклиться). */
@@ -46,6 +50,7 @@ class PlaybackService : MediaSessionService() {
         val deps = (application as PlaybackDependencies.Provider).playbackDependencies
         resolver = deps.streamResolver
         events = deps.playbackEvents
+        extender = deps.queueExtender
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
@@ -94,6 +99,7 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         scope.cancel()
+        mainScope.cancel()
         super.onDestroy()
     }
 
@@ -109,6 +115,35 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             startReportedForCurrent = false
+            maybeExtend()
+        }
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            maybeExtend()
+        }
+
+        /** Лента: если впереди осталось мало треков — подгружаем ещё. */
+        private fun maybeExtend() {
+            if (extending || !extender.isActive) return
+            val left = player.mediaItemCount - player.currentMediaItemIndex - 1
+            if (left > 3) return
+            extending = true
+            val current = player.currentMediaItem
+            mainScope.launch {
+                try {
+                    val batch = runCatching { extender.nextBatch(current) }.getOrDefault(emptyList())
+                    if (batch.isNotEmpty() && extender.isActive) {
+                        player.addMediaItems(batch.map(PlaybackContract::withPlaybackUri))
+                        if (player.playbackState == Player.STATE_ENDED) {
+                            player.seekTo(player.currentMediaItemIndex + 1, 0)
+                            player.prepare()
+                            player.play()
+                        }
+                    }
+                } finally {
+                    extending = false
+                }
+            }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {

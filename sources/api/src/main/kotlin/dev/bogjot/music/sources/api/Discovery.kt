@@ -5,6 +5,9 @@ enum class SearchSource(val title: String) {
     YOUTUBE_MUSIC("YouTube Music"),
     YOUTUBE("YouTube"),
     SOUNDCLOUD("SoundCloud"),
+
+    /** Клипы в YouTube Music (для подбора версий; в поиске отдельной вкладкой не показываем). */
+    YOUTUBE_MUSIC_VIDEOS("Клипы YouTube Music"),
 }
 
 /** Поиск треков во внешнем сервисе. Результаты сразу можно играть: url = адрес трека. */
@@ -15,6 +18,9 @@ interface SearchProvider {
 /** Похожие треки (то, что сервис советует после этого трека). */
 interface RelatedProvider {
     suspend fun related(url: String): List<RemoteTrack>
+
+    /** «Радио» YouTube Music по треку — бесконечная подборка похожего. */
+    suspend fun radio(url: String): List<RemoteTrack>
 }
 
 /** Трек, полученный по ссылке. Spotify-треки нельзя играть напрямую — для них ищется пара на YouTube. */

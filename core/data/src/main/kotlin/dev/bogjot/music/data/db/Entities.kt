@@ -40,6 +40,8 @@ data class TrackEntity(
     @ColumnInfo(name = "local_path") val localPath: String? = null,
     /** null — не скачан, QUEUED — ждёт скачивания, DONE — скачан. */
     @ColumnInfo(name = "download_state") val downloadState: String? = null,
+    /** 1 — нравится, -1 — не нравится (не предлагать в ленте), null — без оценки. */
+    @ColumnInfo(name = "rating") val rating: Int? = null,
 )
 
 @Entity(tableName = "playlists")

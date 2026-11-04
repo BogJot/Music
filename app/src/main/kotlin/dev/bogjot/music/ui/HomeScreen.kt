@@ -1,5 +1,7 @@
 package dev.bogjot.music.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +36,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,6 +70,7 @@ fun HomeScreen(
     val playlists by main.playlists.collectAsStateWithLifecycle()
     val recommendations by main.recommendations.collectAsStateWithLifecycle()
     val player by main.player.state.collectAsStateWithLifecycle()
+    val radio by main.radioState.collectAsStateWithLifecycle()
 
     var addTrack by remember { mutableStateOf<Track?>(null) }
     var addRemote by remember { mutableStateOf<RemoteTrack?>(null) }
@@ -103,6 +108,16 @@ fun HomeScreen(
                     if (recent.isNotEmpty()) Pill("Недавнее") { main.playTracks(recent) }
                     if (forgotten.isNotEmpty()) Pill("Давно не слушал") { main.playTracks(forgotten, shuffle = true) }
                 }
+            }
+
+            item {
+                RadioCard(
+                    title = if (radio.active) radio.title else "Моя лента",
+                    subtitle = if (radio.active) "Играет без конца · подстраивается под ваши 👍 и 👎"
+                    else "Бесконечная подборка из YouTube Music по вашему вкусу",
+                    active = radio.active,
+                    onClick = { if (radio.active) main.stopRadio() else main.startRadio() },
+                )
             }
 
             if (all.isEmpty() && playlists.isEmpty() && recent.isEmpty()) {
@@ -305,5 +320,33 @@ private fun Welcome(onSearch: () -> Unit, onAddLink: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
         ) { Text("Найти музыку") }
         OutlinedButton(onClick = onAddLink) { Text("Добавить по ссылке") }
+    }
+}
+
+/** Карточка «Моя лента» на главной. */
+@Composable
+private fun RadioCard(title: String, subtitle: String, active: Boolean, onClick: () -> Unit) {
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(AppColors.LibraryGradient)
+            .clickable(onClick = onClick)
+            .padding(20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("∞  $title", style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
+            }
+            RoundButton(
+                if (active) R.drawable.ic_pause else R.drawable.ic_play,
+                if (active) "Выключить ленту" else "Включить ленту",
+                onClick,
+                size = 52.dp,
+                primary = true,
+            )
+        }
     }
 }

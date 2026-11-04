@@ -12,6 +12,7 @@ interface PlaybackDependencies {
     val okHttpClient: OkHttpClient
     val playbackEvents: PlaybackEvents
     val offlineFiles: OfflineFiles
+    val queueExtender: QueueExtender
 
     interface Provider {
         val playbackDependencies: PlaybackDependencies
@@ -28,4 +29,13 @@ fun interface PlaybackEvents {
 fun interface OfflineFiles {
     /** Файл для элемента очереди (mediaId = адрес трека) или null, если не скачан. */
     suspend fun fileFor(mediaId: String): java.io.File?
+}
+
+/** Бесконечная лента: когда очередь подходит к концу, плеер просит ещё треков. */
+interface QueueExtender {
+    /** Включена ли лента сейчас. */
+    val isActive: Boolean
+
+    /** Следующая порция треков (элементы уже готовы для плеера). */
+    suspend fun nextBatch(current: androidx.media3.common.MediaItem?): List<androidx.media3.common.MediaItem>
 }

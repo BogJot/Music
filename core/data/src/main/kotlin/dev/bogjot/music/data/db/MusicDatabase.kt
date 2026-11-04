@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -25,9 +25,16 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        /** Версия 3: оценки «нравится / не нравится» для ленты. */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN rating INTEGER")
+            }
+        }
+
         fun create(context: Context): MusicDatabase =
             Room.databaseBuilder(context, MusicDatabase::class.java, "music.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

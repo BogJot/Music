@@ -53,6 +53,18 @@ interface TrackDao {
     @Query("SELECT local_path FROM tracks WHERE playback_url = :url AND download_state = 'DONE' LIMIT 1")
     suspend fun localPathFor(url: String): String?
 
+    @Query("UPDATE tracks SET rating = :rating WHERE id = :id")
+    suspend fun setRating(id: Long, rating: Int?)
+
+    @Query("SELECT origin_id FROM tracks WHERE rating = -1")
+    suspend fun dislikedOriginIds(): List<String>
+
+    @Query("SELECT playback_url FROM tracks WHERE last_played_at > :since AND playback_url IS NOT NULL")
+    suspend fun playedSince(since: Long): List<String>
+
+    @Query("UPDATE tracks SET playback_url = :url, artwork_url = COALESCE(:artwork, artwork_url), match_status = 'AUTO' WHERE id = :id")
+    suspend fun replaceSource(id: Long, url: String, artwork: String?)
+
     @Query("SELECT * FROM tracks WHERE origin_service = :service AND origin_id = :originId LIMIT 1")
     suspend fun findByOrigin(service: String, originId: String): TrackEntity?
 

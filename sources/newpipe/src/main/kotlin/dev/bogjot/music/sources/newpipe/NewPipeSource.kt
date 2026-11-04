@@ -84,6 +84,16 @@ class NewPipeSource private constructor() :
         }
     }
 
+    override suspend fun radio(url: String): List<RemoteTrack> = withContext(Dispatchers.IO) {
+        try {
+            NewPipeCatalog.radio(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw mapError(e)
+        }
+    }
+
     override fun supportsLink(input: String): Boolean {
         val url = InputParser.normalize(input) ?: return false
         return try {

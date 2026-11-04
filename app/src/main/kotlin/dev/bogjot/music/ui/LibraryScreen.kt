@@ -362,6 +362,10 @@ private fun SortAndFilter(
 /** Пункт меню «Скачать» / «Удалить с телефона». */
 @Composable
 fun DownloadMenuItem(track: Track, main: MainViewModel, close: () -> Unit) {
+    if (track.isPlayable) {
+        MenuItem("Лента по этому треку") { close(); main.startRadio(track) }
+    }
+    MenuItem("Заменить версию") { close(); main.versionTarget.value = track }
     if (track.isDownloaded) {
         MenuItem("Удалить с телефона") { close(); main.deleteDownload(track) }
     } else {

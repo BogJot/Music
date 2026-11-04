@@ -7,6 +7,8 @@ import dev.bogjot.music.data.db.MusicDatabase
 import dev.bogjot.music.domain.TrackMatcher
 import dev.bogjot.music.library.Downloads
 import dev.bogjot.music.library.ImportManager
+import dev.bogjot.music.library.Radio
+import dev.bogjot.music.playback.QueueExtender
 import dev.bogjot.music.playback.OfflineFiles
 import dev.bogjot.music.playback.PlaybackDependencies
 import dev.bogjot.music.playback.PlaybackEvents
@@ -81,6 +83,9 @@ class AppGraph(context: Context) : PlaybackDependencies {
         // Когда для Spotify-треков нашёлся звук — докачиваем те, что ждут скачивания.
         onMatched = { downloads.ensureRunning() },
     )
+
+    val radio = Radio(library, newPipe)
+    override val queueExtender: QueueExtender get() = radio
 
     override val offlineFiles = OfflineFiles { mediaId ->
         library.localPathFor(mediaId)?.let(::File)?.takeIf { it.exists() }

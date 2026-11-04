@@ -40,6 +40,28 @@ class LiveTest {
     }
 
     @Test
+    fun youtubeMusicRadio() = runBlocking {
+        live()
+        val radio = source.radio("https://music.youtube.com/watch?v=lYBUbBu4W08")
+        println("LIVE radio: ${radio.size} треков")
+        radio.take(8).forEach { println("  - ${it.artist} — ${it.title} ${it.ref.url}") }
+        assertTrue(radio.size > 5)
+    }
+
+    @Test
+    fun spotifyVocalVersionIsPreferred() = runBlocking {
+        live()
+        val spotify = SpotifyLinkResolver(client)
+        val linked = spotify.resolveLink("https://open.spotify.com/track/1OJcpr4PxZnVzijIxOd3Zf").tracks.first()
+        println("LIVE Spotify track 2: ${linked.artist} — ${linked.title} (${linked.durationMs} мс)")
+        val match = TrackMatcher(source).findBest(linked.title, linked.artist, linked.durationMs)
+        println("LIVE match 2: ${match?.track?.artist} — ${match?.track?.title}, score=${match?.score}, ${match?.track?.ref?.url}")
+        val candidates = TrackMatcher(source).candidates(linked.title, linked.artist, linked.durationMs)
+        candidates.take(8).forEach { println("    cand: ${it.track.artist} — ${it.track.title} score=${it.score}") }
+        assertTrue(match != null)
+    }
+
+    @Test
     fun searchSoundCloud() = runBlocking {
         live()
         val results = source.search("lofi hip hop", SearchSource.SOUNDCLOUD)

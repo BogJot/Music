@@ -162,6 +162,17 @@ class LibraryRepository(private val db: MusicDatabase) {
     /** Путь к скачанному файлу по адресу трека (для воспроизведения без сети). */
     suspend fun localPathFor(playbackUrl: String): String? = tracks.localPathFor(playbackUrl)
 
+    // ---------- Оценки и лента ----------
+
+    suspend fun setRating(id: Long, rating: Int?) = tracks.setRating(id, rating)
+
+    suspend fun dislikedOriginIds(): Set<String> = tracks.dislikedOriginIds().toSet()
+
+    suspend fun playedSince(since: Long): Set<String> = tracks.playedSince(since).toSet()
+
+    /** Выбрать другую версию трека (ручная замена). */
+    suspend fun replaceSource(id: Long, url: String, artworkUrl: String?) = tracks.replaceSource(id, url, artworkUrl)
+
     suspend fun getTrack(id: Long): Track? = tracks.getById(id)?.toModel()
 
     suspend fun removeFromLibrary(trackId: Long) = tracks.setInLibrary(trackId, false, null)

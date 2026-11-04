@@ -17,25 +17,32 @@ class TrackMatcher(private val search: SearchProvider) {
         val confident: Boolean get() = score >= CONFIDENT_SCORE
     }
 
-    /** Лучший кандидат или null, если ничего похожего нет. */
-    suspend fun findBest(title: String, artist: String, durationMs: Long?): Match? {
+    /** Лучший кандидат или null, если ничего похожего нет. Ищем только в YouTube Music. */
+    suspend fun findBest(title: String, artist: String, durationMs: Long?): Match? =
+        candidates(title, artist, durationMs).firstOrNull()?.takeIf { it.score >= MIN_SCORE }
+
+    /**
+     * Все найденные варианты (песни и клипы YouTube Music), лучшие первыми.
+     * Нужны и для автоподбора, и для ручной «Заменить версию».
+     */
+    suspend fun candidates(title: String, artist: String, durationMs: Long?): List<Match> {
         val query = "${TextNormalizer.primaryArtist(artist)} ${TextNormalizer.coreTitle(title)}".trim()
-
         val songs = search.search(query, SearchSource.YOUTUBE_MUSIC).take(MAX_CANDIDATES)
-        val bestSong = songs
-            .map { Match(it, score(title, artist, durationMs, it) + MUSIC_BONUS) }
-            .maxByOrNull { it.score }
-        if (bestSong != null && bestSong.confident) return bestSong.normalized()
-
-        // Не нашлось хорошей «песни» — пробуем обычные видео YouTube.
-        val videos = runCatching { search.search(query, SearchSource.YOUTUBE).take(MAX_CANDIDATES) }
+        val videos = runCatching { search.search(query, SearchSource.YOUTUBE_MUSIC_VIDEOS).take(MAX_CANDIDATES) }
             .getOrDefault(emptyList())
-        val bestVideo = videos
-            .map { Match(it, score(title, artist, durationMs, it)) }
-            .maxByOrNull { it.score }
+        val scored = songs.mapIndexed { i, t -> Match(t, score(title, artist, durationMs, t) + MUSIC_BONUS + rankBonus(i)) } +
+            videos.mapIndexed { i, t -> Match(t, score(title, artist, durationMs, t) + rankBonus(i)) }
+        return scored
+            .distinctBy { it.track.ref.id }
+            .sortedByDescending { it.score }
+            .map { it.normalized() }
+    }
 
-        val best = listOfNotNull(bestSong, bestVideo).maxByOrNull { it.score } ?: return null
-        return best.normalized().takeIf { it.score >= MIN_SCORE }
+    /** Верхние результаты поиска YouTube Music обычно и есть «та самая» версия. */
+    private fun rankBonus(index: Int) = when (index) {
+        0 -> 0.06
+        1 -> 0.03
+        else -> 0.0
     }
 
     private fun Match.normalized() = copy(score = score.coerceIn(0.0, 1.0))
@@ -48,8 +55,10 @@ class TrackMatcher(private val search: SearchProvider) {
 
         /** Слова, которые означают «не тот вариант песни», если их нет в исходном названии. */
         private val variantWords = listOf(
-            "live", "cover", "remix", "karaoke", "instrumental", "sped up", "slowed", "nightcore",
-            "8d", "acoustic", "reverb", "bass boosted", "концерт", "кавер", "караоке", "минус", "ремикс",
+            "live", "cover", "remix", "karaoke", "instrumental", "inst", "instrumentals", "minus",
+            "backing track", "off vocal", "acapella", "a cappella", "without vocals", "no vocals",
+            "sped up", "slowed", "nightcore", "8d", "acoustic", "reverb", "bass boosted", "piano version",
+            "концерт", "кавер", "караоке", "минус", "минусовка", "без слов", "инструментал", "ремикс",
         )
 
         /** Оценка сходства 0..1: название 45%, исполнитель 35%, длительность 20%, минус штрафы. */
@@ -69,7 +78,7 @@ class TrackMatcher(private val search: SearchProvider) {
             val penalty = variantWords.count { word ->
                 val w = TextNormalizer.normalize(word)
                 containsWord(target, w) && !containsWord(source, w)
-            } * 0.25
+            } * 0.4
 
             return 0.45 * titleScore + 0.35 * artistScore + 0.20 * durationScore - penalty
         }

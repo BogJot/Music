@@ -63,6 +63,18 @@ class Downloads(
         }
     }
 
+    /** Перекачать трек (после замены версии). */
+    fun redownload(track: Track) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                library.localPathOf(track.id)?.let { File(it).delete() }
+            }
+            library.clearDownload(track.id)
+            library.queueDownloads(listOf(track.id))
+            ensureRunning()
+        }
+    }
+
     /** Запустить скачивание очереди, если оно ещё не идёт. */
     fun ensureRunning() {
         if (job?.isActive == true) return

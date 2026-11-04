@@ -212,7 +212,87 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Воспроизведение ----------
 
+    // ---------- Бесконечная лента ----------
+
+    val radioState = graph.radio.state
+
+    /** Включить ленту: от трека [seed] или от вашего вкуса (null). */
+    fun startRadio(seed: Track? = null) {
+        viewModelScope.launch {
+            _linkBusy.value = true
+            try {
+                val items = graph.radio.start(seed)
+                player.playList(items)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(e.message ?: "Не удалось включить ленту")
+            } finally {
+                _linkBusy.value = false
+            }
+        }
+    }
+
+    fun stopRadio() = graph.radio.stop()
+
+    private fun currentAsRemote(): RemoteTrack? {
+        val s = player.state.value
+        val url = s.mediaId ?: return null
+        val videoId = url.substringAfter("v=", "").substringBefore("&").ifEmpty { url }
+        val service = if (url.contains("soundcloud")) dev.bogjot.music.sources.api.ServiceId.SOUNDCLOUD
+        else dev.bogjot.music.sources.api.ServiceId.YOUTUBE_MUSIC
+        return RemoteTrack(
+            ref = dev.bogjot.music.sources.api.ExternalRef(service, videoId, url),
+            title = s.title.orEmpty(),
+            artist = s.artist.orEmpty(),
+            durationMs = s.durationMs.takeIf { it > 0 },
+            artworkUrl = s.artworkUri,
+        )
+    }
+
+    /** «Нравится»: в библиотеку, и лента подстроится под этот трек. */
+    fun likeCurrent() = launchSafely {
+        val track = currentAsRemote() ?: return@launchSafely
+        val id = importManager.saveRemote(track)
+        library.setRating(id, 1)
+        graph.radio.like(track.ref.url)
+        say("Нравится — добавлено в библиотеку")
+    }
+
+    /** «Не нравится»: пропустить и больше не предлагать этого исполнителя в ленте. */
+    fun dislikeCurrent() = launchSafely {
+        val track = currentAsRemote() ?: return@launchSafely
+        val id = importManager.saveRemote(track, addToLibrary = false)
+        library.setRating(id, -1)
+        graph.radio.dislike(track.artist)
+        player.next()
+        say("Не буду предлагать такое")
+    }
+
+    // ---------- Замена версии ----------
+
+    /** Трек, для которого открыт выбор версии (окно рисует AppRoot). */
+    val versionTarget = MutableStateFlow<Track?>(null)
+
+    /** Варианты этой песни на YouTube Music (лучшие первыми). */
+    suspend fun versionsOf(track: Track): List<RemoteTrack> =
+        graph.matcher.candidates(track.title, track.artist, track.durationMs).map { it.track }
+
+    fun chooseVersion(track: Track, version: RemoteTrack) = launchSafely {
+        library.replaceSource(track.id, version.ref.url, version.artworkUrl)
+        if (track.isDownloaded || track.downloadState == dev.bogjot.music.data.DownloadState.QUEUED) {
+            library.getTrack(track.id)?.let { downloads.redownload(it) }
+        }
+        say("Версия заменена: ${version.artist} — ${version.title}")
+    }
+
+    fun previewVersion(version: RemoteTrack) {
+        graph.radio.stop()
+        player.playNow(version.toMediaItem())
+    }
+
     fun playTracks(tracks: List<Track>, start: Track? = null, shuffle: Boolean = false) {
+        graph.radio.stop()
         val playable = tracks.filter { it.isPlayable }
         if (playable.isEmpty()) {
             say("Нечего играть: у этих треков ещё нет звука")
@@ -239,6 +319,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Сыграть трек из поиска; он запоминается для истории (но не попадает в библиотеку). */
     fun playRemote(track: RemoteTrack) {
+        graph.radio.stop()
         viewModelScope.launch {
             val id = runCatching { importManager.saveRemote(track, addToLibrary = false) }.getOrNull()
             player.playNow(track.toMediaItem(id))
@@ -247,6 +328,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Сыграть подборку «Похожее» начиная с трека. */
     fun playRemoteList(tracks: List<RemoteTrack>, start: RemoteTrack) {
+        graph.radio.stop()
         val items = tracks.map { it.toMediaItem() }
         player.playList(items, tracks.indexOf(start).coerceAtLeast(0))
     }

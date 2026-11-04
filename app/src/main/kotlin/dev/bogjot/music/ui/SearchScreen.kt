@@ -119,7 +119,7 @@ fun SearchScreen(search: SearchViewModel, main: MainViewModel) {
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SearchSource.entries.forEach { source ->
+                listOf(SearchSource.YOUTUBE_MUSIC, SearchSource.YOUTUBE, SearchSource.SOUNDCLOUD).forEach { source ->
                     Pill(source.title, selected = state.source == source) { search.setSource(source) }
                 }
             }
