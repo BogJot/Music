@@ -19,6 +19,22 @@ interface TrackDao {
     )
     fun observeLibrary(query: String): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE last_played_at IS NOT NULL ORDER BY last_played_at DESC LIMIT :limit")
+    fun observeRecent(limit: Int): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE play_count > 0 ORDER BY play_count DESC, last_played_at DESC LIMIT :limit")
+    fun observeFrequent(limit: Int): Flow<List<TrackEntity>>
+
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE in_library = 1 AND playback_url IS NOT NULL AND (last_played_at IS NULL OR last_played_at < :before)
+        ORDER BY COALESCE(last_played_at, 0) ASC, added_at DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeForgotten(before: Long, limit: Int): Flow<List<TrackEntity>>
+
     @Query("SELECT * FROM tracks WHERE origin_service = :service AND origin_id = :originId LIMIT 1")
     suspend fun findByOrigin(service: String, originId: String): TrackEntity?
 

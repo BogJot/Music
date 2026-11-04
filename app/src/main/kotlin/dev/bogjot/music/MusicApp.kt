@@ -9,6 +9,7 @@ import dev.bogjot.music.library.ImportManager
 import dev.bogjot.music.playback.PlaybackDependencies
 import dev.bogjot.music.playback.PlaybackEvents
 import dev.bogjot.music.sources.api.MetadataProvider
+import dev.bogjot.music.sources.api.RelatedProvider
 import dev.bogjot.music.sources.api.SearchProvider
 import dev.bogjot.music.sources.api.StreamResolver
 import dev.bogjot.music.sources.newpipe.NewPipeSource
@@ -53,6 +54,7 @@ class AppGraph(context: Context) : PlaybackDependencies {
     override val streamResolver: StreamResolver get() = newPipe
     val metadataProvider: MetadataProvider get() = newPipe
     val searchProvider: SearchProvider get() = newPipe
+    val relatedProvider: RelatedProvider get() = newPipe
 
     val database: MusicDatabase = MusicDatabase.create(context)
     val library = LibraryRepository(database)

@@ -12,6 +12,11 @@ interface SearchProvider {
     suspend fun search(query: String, source: SearchSource): List<RemoteTrack>
 }
 
+/** Похожие треки (то, что сервис советует после этого трека). */
+interface RelatedProvider {
+    suspend fun related(url: String): List<RemoteTrack>
+}
+
 /** Трек, полученный по ссылке. Spotify-треки нельзя играть напрямую — для них ищется пара на YouTube. */
 data class LinkedTrack(
     val origin: ExternalRef,

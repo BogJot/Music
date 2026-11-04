@@ -39,6 +39,9 @@ data class Track(
     val matchStatus: MatchStatus,
     val originService: String,
     val inLibrary: Boolean,
+    val lastPlayedAt: Long? = null,
+    val addedAt: Long? = null,
+    val playCount: Int = 0,
 ) {
     val isPlayable: Boolean get() = playbackUrl != null
 }
@@ -68,6 +71,19 @@ class LibraryRepository(private val db: MusicDatabase) {
 
     fun observeLibrary(query: String): Flow<List<Track>> =
         tracks.observeLibrary(TextNormalizer.normalize(query)).map { list -> list.map { it.toModel() } }
+
+    /** Недавно игравшие (в том числе найденные через поиск). */
+    fun observeRecent(limit: Int = 30): Flow<List<Track>> =
+        tracks.observeRecent(limit).map { list -> list.map { it.toModel() } }
+
+    /** Чаще всего слушаю. */
+    fun observeFrequent(limit: Int = 40): Flow<List<Track>> =
+        tracks.observeFrequent(limit).map { list -> list.map { it.toModel() } }
+
+    /** Треки библиотеки, которые давно (2 недели+) или ни разу не звучали. */
+    fun observeForgotten(limit: Int = 30): Flow<List<Track>> =
+        tracks.observeForgotten(System.currentTimeMillis() - FORGOTTEN_AFTER_MS, limit)
+            .map { list -> list.map { it.toModel() } }
 
     fun observePlaylists(): Flow<List<PlaylistSummary>> =
         playlists.observeSummaries().map { rows ->
@@ -167,6 +183,10 @@ class LibraryRepository(private val db: MusicDatabase) {
         playlists.touch(playlistId, System.currentTimeMillis())
     }
 
+    private companion object {
+        const val FORGOTTEN_AFTER_MS = 14L * 24 * 60 * 60 * 1000
+    }
+
     private fun TrackEntity.toModel() = Track(
         id = id,
         title = title,
@@ -178,5 +198,8 @@ class LibraryRepository(private val db: MusicDatabase) {
         matchStatus = runCatching { MatchStatus.valueOf(matchStatus) }.getOrDefault(MatchStatus.ORIGIN),
         originService = originService,
         inLibrary = inLibrary,
+        lastPlayedAt = lastPlayedAt,
+        addedAt = addedAt,
+        playCount = playCount,
     )
 }

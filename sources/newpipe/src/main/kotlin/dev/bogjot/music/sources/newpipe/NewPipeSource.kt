@@ -6,6 +6,7 @@ import dev.bogjot.music.sources.api.LinkResolver
 import dev.bogjot.music.sources.api.LinkedCollection
 import dev.bogjot.music.sources.api.MetadataProvider
 import dev.bogjot.music.sources.api.PlaybackSource
+import dev.bogjot.music.sources.api.RelatedProvider
 import dev.bogjot.music.sources.api.RemoteTrack
 import dev.bogjot.music.sources.api.ResolvedStream
 import dev.bogjot.music.sources.api.SearchProvider
@@ -40,7 +41,8 @@ import java.util.concurrent.ConcurrentHashMap
  * YouTube, YouTube Music и SoundCloud через NewPipeExtractor.
  * Всё, что связано с NewPipe, живёт только в этом модуле.
  */
-class NewPipeSource private constructor() : StreamResolver, MetadataProvider, SearchProvider, LinkResolver {
+class NewPipeSource private constructor() :
+    StreamResolver, MetadataProvider, SearchProvider, LinkResolver, RelatedProvider {
 
     private class CacheEntry(val stream: ResolvedStream, val validUntilMs: Long)
 
@@ -71,6 +73,16 @@ class NewPipeSource private constructor() : StreamResolver, MetadataProvider, Se
                 throw mapError(e)
             }
         }
+
+    override suspend fun related(url: String): List<RemoteTrack> = withContext(Dispatchers.IO) {
+        try {
+            NewPipeCatalog.related(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw mapError(e)
+        }
+    }
 
     override fun supportsLink(input: String): Boolean {
         val url = InputParser.normalize(input) ?: return false

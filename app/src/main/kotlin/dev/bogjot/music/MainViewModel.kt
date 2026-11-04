@@ -22,9 +22,21 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/** Как сортировать «Мои треки». */
+enum class LibrarySort(val title: String) {
+    ADDED("По дате добавления"),
+    RECENT("Недавно слушал"),
+    TITLE("По названию"),
+    ARTIST("По исполнителю"),
+}
+
+/** Подборка «Похожее на …» для главной. */
+data class Recommendations(val seedTitle: String, val tracks: List<RemoteTrack>)
 
 /** Общее состояние приложения: плеер, библиотека, плейлисты, добавление по ссылкам. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,9 +56,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val libraryQuery = MutableStateFlow("")
 
+    val librarySort = MutableStateFlow(LibrarySort.ADDED)
+
     val libraryTracks: StateFlow<List<Track>> = libraryQuery
         .flatMapLatest { library.observeLibrary(it) }
+        .combine(librarySort) { tracks, sort ->
+            when (sort) {
+                LibrarySort.ADDED -> tracks
+                LibrarySort.RECENT -> tracks.sortedByDescending { it.lastPlayedAt ?: 0L }
+                LibrarySort.TITLE -> tracks.sortedBy { it.title.lowercase() }
+                LibrarySort.ARTIST -> tracks.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Все треки библиотеки без фильтра — для главной и страницы «Мои треки». */
+    val allTracks: StateFlow<List<Track>> = library.observeLibrary("")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val recentTracks: StateFlow<List<Track>> = library.observeRecent()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val frequentTracks: StateFlow<List<Track>> = library.observeFrequent()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val forgottenTracks: StateFlow<List<Track>> = library.observeForgotten()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _recommendations = MutableStateFlow<Recommendations?>(null)
+    val recommendations: StateFlow<Recommendations?> = _recommendations.asStateFlow()
+    private var recommendationsSeed: String? = null
+
+    /** Подгрузить «Похожее» для трека (один раз на трек). */
+    fun loadRecommendations(seed: Track) {
+        val url = seed.playbackUrl ?: return
+        if (url == recommendationsSeed) return
+        recommendationsSeed = url
+        viewModelScope.launch {
+            try {
+                val related = graph.relatedProvider.related(url)
+                if (related.isNotEmpty()) _recommendations.value = Recommendations(seed.title, related)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                recommendationsSeed = null // попробуем в другой раз
+            }
+        }
+    }
 
     val playlists: StateFlow<List<PlaylistSummary>> = library.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -147,7 +203,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } ?: say("У этого трека ещё нет звука")
     }
 
-    fun playRemote(track: RemoteTrack) = player.playNow(track.toMediaItem())
+    /** Сыграть трек из поиска; он запоминается для истории (но не попадает в библиотеку). */
+    fun playRemote(track: RemoteTrack) {
+        viewModelScope.launch {
+            val id = runCatching { importManager.saveRemote(track, addToLibrary = false) }.getOrNull()
+            player.playNow(track.toMediaItem(id))
+        }
+    }
+
+    /** Сыграть подборку «Похожее» начиная с трека. */
+    fun playRemoteList(tracks: List<RemoteTrack>, start: RemoteTrack) {
+        val items = tracks.map { it.toMediaItem() }
+        player.playList(items, tracks.indexOf(start).coerceAtLeast(0))
+    }
 
     fun playNextRemote(track: RemoteTrack) {
         player.playNext(track.toMediaItem())
@@ -236,10 +304,11 @@ fun Track.toMediaItem(): MediaItem? = playbackUrl?.let { url ->
     )
 }
 
-fun RemoteTrack.toMediaItem(): MediaItem = PlaybackContract.buildMediaItem(
+fun RemoteTrack.toMediaItem(trackId: Long? = null): MediaItem = PlaybackContract.buildMediaItem(
     source = ref.url,
     title = title,
     artist = artist,
     artworkUrl = artworkUrl,
     durationMs = durationMs,
+    trackId = trackId,
 )

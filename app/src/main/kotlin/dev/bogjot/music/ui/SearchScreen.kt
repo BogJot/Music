@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -76,6 +79,14 @@ fun SearchScreen(search: SearchViewModel, main: MainViewModel) {
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
+            shape = RoundedCornerShape(28.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = AppColors.Card,
+                unfocusedContainerColor = AppColors.Card,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                cursorColor = Color.White,
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
@@ -94,7 +105,11 @@ fun SearchScreen(search: SearchViewModel, main: MainViewModel) {
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Button(onClick = ::submit, enabled = !linkBusy) { Text("Добавить") }
+                Button(
+                    onClick = ::submit,
+                    enabled = !linkBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                ) { Text("Добавить") }
             }
         } else {
             Row(
@@ -105,18 +120,14 @@ fun SearchScreen(search: SearchViewModel, main: MainViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SearchSource.entries.forEach { source ->
-                    FilterChip(
-                        selected = state.source == source,
-                        onClick = { search.setSource(source) },
-                        label = { Text(source.title) },
-                    )
+                    Pill(source.title, selected = state.source == source) { search.setSource(source) }
                 }
             }
         }
 
         Box(Modifier.fillMaxSize()) {
             when {
-                state.loading || linkBusy -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.loading || linkBusy -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
                 state.error != null -> CenterText("Не получилось найти: ${state.error}")
                 state.searched && state.results.isEmpty() -> CenterText("Ничего не нашлось")
                 !state.searched -> CenterText(
@@ -124,7 +135,7 @@ fun SearchScreen(search: SearchViewModel, main: MainViewModel) {
                         "Сюда же можно вставить ссылку на трек или плейлист из YouTube, YouTube Music, SoundCloud или Spotify.",
                 )
                 else -> LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
                     items(state.results) { track ->
                         TrackRow(
@@ -174,7 +185,7 @@ fun CenterText(text: String) {
         Text(
             text,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = AppColors.TextSecondary,
         )
     }
 }

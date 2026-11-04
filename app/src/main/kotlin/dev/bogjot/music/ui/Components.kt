@@ -1,6 +1,9 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package dev.bogjot.music.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,23 +11,28 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +47,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,30 +56,39 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.bogjot.music.R
 import dev.bogjot.music.data.PlaylistSummary
 
 @Composable
-fun AppIcon(@DrawableRes id: Int, description: String?, modifier: Modifier = Modifier) {
-    Icon(painterResource(id), contentDescription = description, modifier = modifier)
+fun AppIcon(@DrawableRes id: Int, description: String?, modifier: Modifier = Modifier, tint: Color? = null) {
+    if (tint != null) {
+        Icon(painterResource(id), contentDescription = description, modifier = modifier, tint = tint)
+    } else {
+        Icon(painterResource(id), contentDescription = description, modifier = modifier)
+    }
 }
 
-/** Обложка с заглушкой-нотой, пока картинки нет. */
+/** Обложка с заглушкой-нотой, пока картинки нет. Размер задаётся через [modifier]. */
 @Composable
-fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp) {
+fun Artwork(
+    url: String?,
+    modifier: Modifier = Modifier,
+    corner: Dp = 4.dp,
+    playing: Boolean = false,
+) {
     Box(
         modifier = modifier
-            .size(size)
             .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(AppColors.Card),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             painterResource(R.drawable.ic_note),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(size / 2.5f),
+            tint = AppColors.TextSecondary,
+            modifier = Modifier.fillMaxSize(0.4f),
         )
         if (url != null) {
             AsyncImage(
@@ -79,11 +98,103 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, corner: Dp = 
                 modifier = Modifier.matchParentSize(),
             )
         }
+        if (playing) {
+            // Текущий трек: затемнение и значок «играет».
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(R.drawable.ic_play, null, Modifier.fillMaxSize(0.45f), tint = Color.White)
+            }
+        }
+    }
+}
+
+/** Обложка «Моих треков» — цветной градиент с нотой. */
+@Composable
+fun LibraryCover(modifier: Modifier = Modifier, corner: Dp = 4.dp) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(corner))
+            .background(AppColors.LibraryGradient),
+        contentAlignment = Alignment.Center,
+    ) {
+        AppIcon(R.drawable.ic_note, null, Modifier.fillMaxSize(0.45f), tint = Color.White)
+    }
+}
+
+/** «Пилюля»-фильтр: серая, выбранная — белая. */
+@Composable
+fun Pill(text: String, selected: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) Color.White else AppColors.Chip,
+        contentColor = if (selected) Color.Black else Color.White,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+        )
+    }
+}
+
+/** Заголовок раздела главной: крупный текст и кнопка «Смотреть все». */
+@Composable
+fun SectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    overline: String? = null,
+    actionText: String = "Смотреть все",
+    onAction: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            if (overline != null) {
+                Text(
+                    overline.uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onAction != null) {
+            Surface(
+                onClick = onAction,
+                shape = RoundedCornerShape(50),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, Color(0xFF3D3D3D)),
+                modifier = Modifier.padding(start = 12.dp),
+            ) {
+                Text(
+                    actionText,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+        }
     }
 }
 
 /**
- * Строка трека: обложка, название, исполнитель и меню «⋮».
+ * Строка трека: обложка, название, «исполнитель • 3:41» и меню «⋮».
  * [menu] получает функцию закрытия меню.
  */
 @Composable
@@ -102,34 +213,35 @@ fun TrackRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (highlighted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(start = 8.dp, top = 6.dp, bottom = 6.dp)
-            .alpha(if (enabled) 1f else 0.5f),
+            .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
+            .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(artworkUrl, 48.dp)
+        Artwork(artworkUrl, Modifier.size(56.dp), playing = highlighted)
         Column(
             Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 16.dp),
         ) {
             Text(
                 title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
             )
-            val line = listOfNotNull(subtitle.takeIf { it.isNotBlank() }, durationMs?.takeIf { it > 0 }?.let(::formatTime))
-                .joinToString(" · ")
+            val line = listOfNotNull(
+                subtitle.takeIf { it.isNotBlank() },
+                durationMs?.takeIf { it > 0 }?.let(::formatTime),
+            ).joinToString(" • ")
             if (line.isNotEmpty()) {
                 Text(
                     line,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AppColors.TextSecondary,
                 )
             }
         }
@@ -142,6 +254,100 @@ fun TrackRow(
                     menu(this) { menuOpen = false }
                 }
             }
+        }
+    }
+}
+
+/** Квадратная карточка для каруселей: обложка и подпись. */
+@Composable
+fun MediaCard(
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = 150.dp,
+    cover: @Composable (Modifier) -> Unit,
+) {
+    Column(
+        modifier
+            .width(width)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        cover(Modifier.size(width))
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = AppColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Плитка «Быстрого выбора»: картинка во всю плитку и подпись поверх затемнения снизу. */
+@Composable
+fun QuickTile(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    cover: @Composable (Modifier) -> Unit,
+) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        cover(Modifier.fillMaxSize())
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))),
+        )
+        Text(
+            title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Круглая кнопка: белая (главная) или серая. */
+@Composable
+fun RoundButton(
+    @DrawableRes icon: Int,
+    description: String,
+    onClick: () -> Unit,
+    size: Dp = 56.dp,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (primary) Color.White else AppColors.Chip,
+        contentColor = if (primary) Color.Black else Color.White,
+        modifier = Modifier.size(size),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            AppIcon(icon, description, Modifier.size(size * 0.5f))
         }
     }
 }
@@ -161,7 +367,7 @@ fun ScreenHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 64.dp)
             .padding(start = if (onBack == null) 16.dp else 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -170,12 +376,33 @@ fun ScreenHeader(
         }
         Text(
             title,
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         actions()
+    }
+}
+
+/** Значок приложения и название — для шапки главной. */
+@Composable
+fun AppLogo() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(AppColors.LibraryGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppIcon(R.drawable.ic_note, null, Modifier.size(18.dp), tint = Color.White)
+        }
+        Text(
+            "Музыка",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.padding(start = 8.dp),
+        )
     }
 }
 
@@ -195,6 +422,7 @@ fun TextInputDialog(
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = AppColors.Card,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +438,7 @@ fun TextInputDialog(
                         .focusRequester(focus),
                 )
                 if (hint != null) {
-                    Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(hint, style = MaterialTheme.typography.bodySmall, color = AppColors.TextSecondary)
                 }
             }
         },
@@ -242,6 +470,7 @@ fun AddToPlaylistDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = AppColors.Card,
         title = { Text("Добавить в плейлист") },
         text = {
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
@@ -256,7 +485,7 @@ fun AddToPlaylistDialog(
                         AppIcon(R.drawable.ic_add, null)
                         Text("Новый плейлист", modifier = Modifier.padding(start = 12.dp), fontWeight = FontWeight.Medium)
                     }
-                    HorizontalDivider()
+                    HorizontalDivider(color = AppColors.Divider)
                 }
                 items(playlists, key = { it.id }) { playlist ->
                     Row(
@@ -266,13 +495,13 @@ fun AddToPlaylistDialog(
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Artwork(playlist.coverUrl, 40.dp)
+                        Artwork(playlist.coverUrl, Modifier.size(44.dp))
                         Column(Modifier.padding(start = 12.dp)) {
                             Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 tracksCount(playlist.trackCount),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = AppColors.TextSecondary,
                             )
                         }
                     }
@@ -290,6 +519,14 @@ fun formatTime(ms: Long): String {
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
     return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
+}
+
+/** «1 ч 23 мин» или «12 мин». */
+fun formatTotal(ms: Long): String {
+    val totalMinutes = ms / 60_000
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return if (hours > 0) "$hours ч $minutes мин" else "$minutes мин"
 }
 
 /** «1 трек», «3 трека», «25 треков». */

@@ -15,6 +15,7 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.soundcloud.linkHandler.SoundcloudSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 
@@ -37,6 +38,17 @@ internal object NewPipeCatalog {
             .filterIsInstance<StreamInfoItem>()
             .filter { it.isUsableTrack() }
             .map { it.toRemoteTrack(service, artistIsUploader = isMusicSearch) }
+    }
+
+    /** То, что YouTube советует после этого трека (песни от 1 до 15 минут). */
+    fun related(url: String): List<RemoteTrack> {
+        val service = NewPipe.getServiceByUrl(url)
+        val info = StreamInfo.getInfo(service, url)
+        return info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .filter { it.isUsableTrack() && it.duration in 60L..900L }
+            .distinctBy { it.url }
+            .map { it.toRemoteTrack(service, artistIsUploader = false) }
     }
 
     suspend fun resolveLink(

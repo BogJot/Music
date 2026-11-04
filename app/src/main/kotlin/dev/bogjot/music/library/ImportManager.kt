@@ -83,8 +83,11 @@ class ImportManager(
         return Result.PlaylistImported(playlistId, name, ids.size, collection.truncated, needsMatching)
     }
 
-    /** Сохранить трек из результатов поиска. */
-    suspend fun saveRemote(track: RemoteTrack): Long = library.saveTrack(
+    /**
+     * Сохранить трек из результатов поиска. [addToLibrary] = false — только запомнить
+     * (для истории прослушиваний), но не показывать в «Моих треках».
+     */
+    suspend fun saveRemote(track: RemoteTrack, addToLibrary: Boolean = true): Long = library.saveTrack(
         NewTrack(
             title = track.title,
             artist = track.artist,
@@ -96,6 +99,7 @@ class ImportManager(
             playbackUrl = track.ref.url,
             matchStatus = MatchStatus.ORIGIN,
         ),
+        addToLibrary = addToLibrary,
     )
 
     /** Запустить фоновый поиск пар для всех треков со статусом «ищем». */

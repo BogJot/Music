@@ -31,6 +31,15 @@ class LiveTest {
     }
 
     @Test
+    fun relatedTracks() = runBlocking {
+        live()
+        val related = source.related("https://music.youtube.com/watch?v=lYBUbBu4W08")
+        println("LIVE related: ${related.size} треков")
+        related.take(5).forEach { println("  - ${it.artist} — ${it.title} ${it.ref.url}") }
+        assertTrue(related.isNotEmpty())
+    }
+
+    @Test
     fun searchSoundCloud() = runBlocking {
         live()
         val results = source.search("lofi hip hop", SearchSource.SOUNDCLOUD)

@@ -1,5 +1,6 @@
 package dev.bogjot.music.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,11 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,7 +43,9 @@ import dev.bogjot.music.player.PlayerUiState
 fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> Unit) {
     val player = main.player
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF2E2440), AppColors.Background, AppColors.Background))),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         item {
@@ -59,8 +64,7 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
             Column(Modifier.padding(horizontal = 24.dp)) {
                 Artwork(
                     url = state.artworkUri,
-                    size = 360.dp,
-                    corner = 16.dp,
+                    corner = 12.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f),
@@ -76,7 +80,7 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                 Text(
                     if (state.isBuffering) "Загрузка…" else state.artist.orEmpty(),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = AppColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -96,6 +100,11 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     },
                     valueRange = 0f..duration,
                     enabled = state.durationMs > 0,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = AppColors.Chip,
+                    ),
                     modifier = Modifier.padding(top = 16.dp),
                 )
                 Row {
@@ -114,7 +123,7 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     IconButton(
                         onClick = player::toggleShuffle,
                         colors = if (state.shuffle) {
-                            IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+                            IconButtonDefaults.iconButtonColors(contentColor = AppColors.Accent)
                         } else {
                             IconButtonDefaults.iconButtonColors()
                         },
@@ -122,13 +131,13 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     IconButton(onClick = player::previous, modifier = Modifier.size(56.dp)) {
                         AppIcon(R.drawable.ic_prev, "Предыдущий", Modifier.size(32.dp))
                     }
-                    FilledIconButton(onClick = player::playPause, modifier = Modifier.size(72.dp)) {
-                        AppIcon(
-                            if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                            "Пауза или играть",
-                            Modifier.size(40.dp),
-                        )
-                    }
+                    RoundButton(
+                        if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                        "Пауза или играть",
+                        player::playPause,
+                        size = 76.dp,
+                        primary = true,
+                    )
                     IconButton(onClick = player::next, modifier = Modifier.size(56.dp)) {
                         AppIcon(R.drawable.ic_next, "Следующий", Modifier.size(32.dp))
                     }
