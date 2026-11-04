@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.bogjot.music.LibrarySort
 import dev.bogjot.music.MainViewModel
 import dev.bogjot.music.R
+import dev.bogjot.music.data.DownloadState
 import dev.bogjot.music.data.MatchStatus
 import dev.bogjot.music.data.Track
 
@@ -56,7 +57,8 @@ fun LibraryScreen(
     onOpenDiagnostics: () -> Unit,
     onAddLink: () -> Unit,
 ) {
-    var showTracks by rememberSaveable { mutableStateOf(false) }
+    // 0 — плейлисты, 1 — треки, 2 — скачанные.
+    var tab by rememberSaveable { mutableStateOf(0) }
     var newPlaylistDialog by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var createMenu by remember { mutableStateOf(false) }
@@ -68,6 +70,8 @@ fun LibraryScreen(
     val query by main.libraryQuery.collectAsStateWithLifecycle()
     val sort by main.librarySort.collectAsStateWithLifecycle()
     val player by main.player.state.collectAsStateWithLifecycle()
+    val downloadProgress by main.downloadProgress.collectAsStateWithLifecycle()
+    val downloaded by main.downloadedTracks.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -88,8 +92,9 @@ fun LibraryScreen(
                     Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Pill("Плейлисты", selected = !showTracks) { showTracks = false }
-                    Pill("Треки", selected = showTracks) { showTracks = true }
+                    Pill("Плейлисты", selected = tab == 0) { tab = 0 }
+                    Pill("Треки", selected = tab == 1) { tab = 1 }
+                    Pill("Скачанные", selected = tab == 2) { tab = 2 }
                 }
             }
             progress?.let { p ->
@@ -119,7 +124,66 @@ fun LibraryScreen(
                 }
             }
 
-            if (!showTracks) {
+            downloadProgress?.let { d ->
+                item {
+                    Card(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = AppColors.Card),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                "Скачиваю (осталось ${d.remaining}): ${d.title}" +
+                                    if (d.failed > 0) " · не удалось: ${d.failed}" else "",
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            LinearProgressIndicator(
+                                progress = { d.fraction },
+                                color = Color.White,
+                                trackColor = AppColors.Divider,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (tab == 2) {
+                if (downloaded.isEmpty()) {
+                    item {
+                        Text(
+                            "Скачанных треков пока нет. Нажмите «⋮» → «Скачать» у трека " +
+                                "или кнопку скачивания на странице плейлиста.",
+                            color = AppColors.TextSecondary,
+                            modifier = Modifier.padding(24.dp),
+                        )
+                    }
+                } else {
+                    item {
+                        Text(
+                            "${tracksCount(downloaded.size)} на телефоне — играют без интернета",
+                            color = AppColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                items(downloaded, key = { it.id }) { track ->
+                    LibraryTrackRow(
+                        track = track,
+                        highlighted = player.mediaId != null && player.mediaId == track.playbackUrl,
+                        onClick = { main.playTracks(downloaded, start = track) },
+                    ) { close ->
+                        MenuItem("Играть следующим") { close(); main.playNext(track) }
+                        MenuItem("В плейлист…") { close(); addToPlaylist = track }
+                        MenuItem("Удалить с телефона") { close(); main.deleteDownload(track) }
+                    }
+                }
+            } else if (tab == 0) {
                 playlistItems(
                     allCount = all.size,
                     playlists = playlists,
@@ -153,6 +217,7 @@ fun LibraryScreen(
                         MenuItem("Играть следующим") { close(); main.playNext(track) }
                         MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
                         MenuItem("В плейлист…") { close(); addToPlaylist = track }
+                        DownloadMenuItem(track, main, close)
                         MenuItem("Убрать из библиотеки") { close(); main.removeFromLibrary(track) }
                     }
                 }
@@ -188,7 +253,7 @@ fun LibraryScreen(
             onConfirm = {
                 main.createPlaylist(it)
                 newPlaylistDialog = false
-                showTracks = false
+                tab = 0
             },
             onDismiss = { newPlaylistDialog = false },
         )
@@ -294,6 +359,16 @@ private fun SortAndFilter(
     }
 }
 
+/** Пункт меню «Скачать» / «Удалить с телефона». */
+@Composable
+fun DownloadMenuItem(track: Track, main: MainViewModel, close: () -> Unit) {
+    if (track.isDownloaded) {
+        MenuItem("Удалить с телефона") { close(); main.deleteDownload(track) }
+    } else {
+        MenuItem("Скачать") { close(); main.download(track) }
+    }
+}
+
 /** Строка трека из библиотеки: показывает, если звук ещё ищется или не найден. */
 @Composable
 fun LibraryTrackRow(
@@ -302,12 +377,13 @@ fun LibraryTrackRow(
     onClick: () -> Unit,
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
-    val subtitle = when (track.matchStatus) {
+    val base = when (track.matchStatus) {
         MatchStatus.PENDING -> "ищу на YouTube…"
         MatchStatus.NOT_FOUND -> "не нашлось на YouTube"
         MatchStatus.UNCERTAIN -> "≈ ${track.artist}"
         else -> track.artist
     }
+    val subtitle = if (track.downloadState == DownloadState.QUEUED) "ждёт скачивания · $base" else base
     TrackRow(
         title = track.title,
         subtitle = subtitle,
@@ -315,6 +391,7 @@ fun LibraryTrackRow(
         durationMs = track.durationMs,
         highlighted = highlighted,
         enabled = track.isPlayable,
+        downloaded = track.isDownloaded,
         onClick = onClick,
         menu = menu,
     )
@@ -333,6 +410,8 @@ fun CollectionHeader(
     onShuffle: () -> Unit,
     playEnabled: Boolean,
     menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)?,
+    allDownloaded: Boolean = false,
+    onDownload: (() -> Unit)? = null,
     cover: @Composable (Modifier) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -362,9 +441,16 @@ fun CollectionHeader(
             )
             Row(
                 Modifier.padding(vertical = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onDownload != null) {
+                    RoundButton(
+                        if (allDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
+                        if (allDownloaded) "Всё скачано" else "Скачать всё",
+                        onDownload,
+                    )
+                }
                 RoundButton(R.drawable.ic_shuffle, "Перемешать", onShuffle, enabled = playEnabled)
                 RoundButton(R.drawable.ic_play, "Слушать", onPlay, size = 72.dp, primary = true, enabled = playEnabled)
                 if (menu != null) {
@@ -400,6 +486,8 @@ fun AllTracksScreen(main: MainViewModel, onBack: () -> Unit) {
                 onShuffle = { main.playTracks(tracks, shuffle = true) },
                 playEnabled = tracks.any { it.isPlayable },
                 menu = null,
+                allDownloaded = tracks.isNotEmpty() && tracks.all { it.isDownloaded },
+                onDownload = { main.download(tracks) },
             ) { LibraryCover(it, corner = 8.dp) }
         }
         items(tracks, key = { it.id }) { track ->
@@ -411,6 +499,7 @@ fun AllTracksScreen(main: MainViewModel, onBack: () -> Unit) {
                 MenuItem("Играть следующим") { close(); main.playNext(track) }
                 MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
                 MenuItem("В плейлист…") { close(); addToPlaylist = track }
+                DownloadMenuItem(track, main, close)
                 MenuItem("Убрать из библиотеки") { close(); main.removeFromLibrary(track) }
             }
         }

@@ -32,6 +32,7 @@ class ImportManager(
     private val library: LibraryRepository,
     private val resolvers: List<LinkResolver>,
     private val matcher: TrackMatcher,
+    private val onMatched: () -> Unit = {},
 ) {
     data class Progress(val total: Int, val done: Int, val notFound: Int)
 
@@ -114,6 +115,7 @@ class ImportManager(
                 }
             } finally {
                 _progress.value = null
+                onMatched()
             }
         }
     }

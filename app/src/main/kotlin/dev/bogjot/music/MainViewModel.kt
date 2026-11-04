@@ -109,6 +109,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val importProgress: StateFlow<ImportManager.Progress?> = importManager.progress
 
+    private val downloads = graph.downloads
+    val downloadProgress = downloads.progress
+
+    val downloadedTracks: StateFlow<List<Track>> = library.observeDownloaded()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // ---------- Скачивание ----------
+
+    fun download(tracks: List<Track>) {
+        val todo = tracks.filter { !it.isDownloaded }
+        if (todo.isEmpty()) {
+            say("Уже скачано")
+            return
+        }
+        downloads.download(todo)
+        val waiting = todo.count { !it.isPlayable }
+        say(
+            "Скачиваю: ${todo.size}" +
+                if (waiting > 0) ". $waiting скачаются, когда найдутся на YouTube" else "",
+        )
+    }
+
+    fun download(track: Track) = download(listOf(track))
+
+    fun downloadRemote(track: RemoteTrack) = launchSafely {
+        val id = importManager.saveRemote(track)
+        library.getTrack(id)?.let { download(listOf(it)) }
+    }
+
+    fun deleteDownload(track: Track) {
+        downloads.delete(track)
+        say("Удалено с телефона")
+    }
+
     private val _linkBusy = MutableStateFlow(false)
     val linkBusy: StateFlow<Boolean> = _linkBusy.asStateFlow()
 

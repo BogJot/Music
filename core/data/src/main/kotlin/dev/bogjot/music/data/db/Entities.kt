@@ -36,6 +36,10 @@ data class TrackEntity(
     @ColumnInfo(name = "added_at") val addedAt: Long?,
     @ColumnInfo(name = "last_played_at") val lastPlayedAt: Long? = null,
     @ColumnInfo(name = "play_count") val playCount: Int = 0,
+    /** Путь к скачанному файлу (если скачан). */
+    @ColumnInfo(name = "local_path") val localPath: String? = null,
+    /** null — не скачан, QUEUED — ждёт скачивания, DONE — скачан. */
+    @ColumnInfo(name = "download_state") val downloadState: String? = null,
 )
 
 @Entity(tableName = "playlists")

@@ -11,6 +11,7 @@ interface PlaybackDependencies {
     val streamResolver: StreamResolver
     val okHttpClient: OkHttpClient
     val playbackEvents: PlaybackEvents
+    val offlineFiles: OfflineFiles
 
     interface Provider {
         val playbackDependencies: PlaybackDependencies
@@ -21,4 +22,10 @@ interface PlaybackDependencies {
 fun interface PlaybackEvents {
     /** Трек из библиотеки начал играть. */
     fun onTrackStarted(trackId: Long)
+}
+
+/** Скачанные файлы: если трек есть на телефоне, он играет без интернета. */
+fun interface OfflineFiles {
+    /** Файл для элемента очереди (mediaId = адрес трека) или null, если не скачан. */
+    suspend fun fileFor(mediaId: String): java.io.File?
 }

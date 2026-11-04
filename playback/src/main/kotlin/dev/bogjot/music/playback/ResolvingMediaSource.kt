@@ -45,6 +45,8 @@ internal class ResolvingMediaSourceFactory(
     private val resolver: StreamResolver,
     private val okHttpClient: OkHttpClient,
     private val scope: CoroutineScope,
+    private val offlineFiles: OfflineFiles,
+    private val localDataSourceFactory: DataSource.Factory,
 ) : MediaSource.Factory {
 
     private var loadErrorHandlingPolicy: LoadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy()
@@ -60,7 +62,16 @@ internal class ResolvingMediaSourceFactory(
         intArrayOf(C.CONTENT_TYPE_OTHER, C.CONTENT_TYPE_DASH, C.CONTENT_TYPE_HLS)
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource =
-        ResolvingMediaSource(mediaItem, resolver, scope, ::createChildSource)
+        ResolvingMediaSource(mediaItem, scope) { item ->
+            val local = runCatching { offlineFiles.fileFor(item.mediaId) }.getOrNull()
+            if (local != null && local.exists()) {
+                // Трек скачан — играем файл с телефона, интернет не нужен.
+                ProgressiveMediaSource.Factory(localDataSourceFactory)
+                    .createMediaSource(item.buildUpon().setUri(Uri.fromFile(local)).build())
+            } else {
+                createChildSource(resolver.resolve(item.mediaId), item)
+            }
+        }
 
     /** Превращает найденный поток в настоящий источник ExoPlayer нужного типа. */
     private fun createChildSource(resolved: ResolvedStream, mediaItem: MediaItem): MediaSource {
@@ -106,9 +117,9 @@ class ResolveException(cause: Throwable) :
 @OptIn(UnstableApi::class)
 internal class ResolvingMediaSource(
     private val mediaItem: MediaItem,
-    private val resolver: StreamResolver,
     private val scope: CoroutineScope,
-    private val childFactory: (ResolvedStream, MediaItem) -> MediaSource,
+    /** Создаёт настоящий источник (в фоне): из файла на телефоне или по ссылке из сети. */
+    private val create: suspend (MediaItem) -> MediaSource,
 ) : CompositeMediaSource<Unit>() {
 
     private var handler: Handler? = null
@@ -125,7 +136,7 @@ internal class ResolvingMediaSource(
         error = null
         job = scope.launch {
             val result = try {
-                Result.success(resolver.resolve(mediaItem.mediaId))
+                Result.success(create(mediaItem))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -135,12 +146,11 @@ internal class ResolvingMediaSource(
         }
     }
 
-    private fun onResolved(fromHandler: Handler, result: Result<ResolvedStream>) {
+    private fun onResolved(fromHandler: Handler, result: Result<MediaSource>) {
         if (handler !== fromHandler) return // источник уже освобождён
         result.fold(
-            onSuccess = { resolved ->
+            onSuccess = { source ->
                 try {
-                    val source = childFactory(resolved, mediaItem)
                     child = source
                     prepareChildSource(Unit, source)
                 } catch (e: Exception) {

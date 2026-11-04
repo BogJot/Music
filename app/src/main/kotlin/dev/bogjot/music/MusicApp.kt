@@ -5,7 +5,9 @@ import android.content.Context
 import dev.bogjot.music.data.LibraryRepository
 import dev.bogjot.music.data.db.MusicDatabase
 import dev.bogjot.music.domain.TrackMatcher
+import dev.bogjot.music.library.Downloads
 import dev.bogjot.music.library.ImportManager
+import dev.bogjot.music.playback.OfflineFiles
 import dev.bogjot.music.playback.PlaybackDependencies
 import dev.bogjot.music.playback.PlaybackEvents
 import dev.bogjot.music.sources.api.MetadataProvider
@@ -19,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class MusicApp : Application(), PlaybackDependencies.Provider {
@@ -34,6 +37,8 @@ class MusicApp : Application(), PlaybackDependencies.Provider {
         graph = AppGraph(this)
         // Если в прошлый раз поиск пар для Spotify-треков не закончился — продолжаем.
         graph.importManager.ensureMatching()
+        // И недокачанное в прошлый раз.
+        graph.downloads.ensureRunning()
     }
 }
 
@@ -60,12 +65,26 @@ class AppGraph(context: Context) : PlaybackDependencies {
     val library = LibraryRepository(database)
     val matcher = TrackMatcher(newPipe)
 
+    val downloads = Downloads(
+        scope = appScope,
+        library = library,
+        resolver = newPipe,
+        client = okHttpClient,
+        dir = File(context.filesDir, "music"),
+    )
+
     val importManager = ImportManager(
         scope = appScope,
         library = library,
         resolvers = listOf(spotify, newPipe),
         matcher = matcher,
+        // Когда для Spotify-треков нашёлся звук — докачиваем те, что ждут скачивания.
+        onMatched = { downloads.ensureRunning() },
     )
+
+    override val offlineFiles = OfflineFiles { mediaId ->
+        library.localPathFor(mediaId)?.let(::File)?.takeIf { it.exists() }
+    }
 
     override val playbackEvents = PlaybackEvents { trackId ->
         appScope.launch { runCatching { library.markPlayed(trackId) } }

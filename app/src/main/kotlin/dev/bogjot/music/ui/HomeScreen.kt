@@ -160,6 +160,7 @@ fun HomeScreen(
                                 MenuItem("Играть следующим") { close(); main.playNextRemote(track) }
                                 MenuItem("Добавить в очередь") { close(); main.enqueueRemote(track) }
                                 MenuItem("В библиотеку") { close(); main.saveRemote(track) }
+                                MenuItem("Скачать") { close(); main.downloadRemote(track) }
                                 MenuItem("В плейлист…") { close(); addRemote = track }
                             },
                         )
@@ -224,6 +225,7 @@ fun HomeScreen(
                                 MenuItem("Играть следующим") { close(); main.playNext(track) }
                                 MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
                                 MenuItem("В плейлист…") { close(); addTrack = track }
+                                DownloadMenuItem(track, main, close)
                             },
                         )
                     }

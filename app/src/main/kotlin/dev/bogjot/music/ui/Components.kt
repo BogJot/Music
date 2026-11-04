@@ -207,6 +207,7 @@ fun TrackRow(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     enabled: Boolean = true,
+    downloaded: Boolean = false,
     menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -235,14 +236,27 @@ fun TrackRow(
                 subtitle.takeIf { it.isNotBlank() },
                 durationMs?.takeIf { it > 0 }?.let(::formatTime),
             ).joinToString(" • ")
-            if (line.isNotEmpty()) {
-                Text(
-                    line,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AppColors.TextSecondary,
-                )
+            if (line.isNotEmpty() || downloaded) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (downloaded) {
+                        // Значок «скачано»: трек играет без интернета.
+                        AppIcon(
+                            R.drawable.ic_download_done,
+                            "Скачано",
+                            Modifier
+                                .padding(end = 4.dp)
+                                .size(16.dp),
+                            tint = AppColors.TextSecondary,
+                        )
+                    }
+                    Text(
+                        line,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AppColors.TextSecondary,
+                    )
+                }
             }
         }
         if (menu != null) {

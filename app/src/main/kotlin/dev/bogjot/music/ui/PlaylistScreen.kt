@@ -41,9 +41,12 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
                 onShuffle = { main.playTracks(tracks, shuffle = true) },
                 playEnabled = tracks.any { it.isPlayable },
                 menu = { close ->
+                    MenuItem("Скачать плейлист") { close(); main.download(tracks) }
                     MenuItem("Переименовать") { close(); renaming = true }
                     MenuItem("Удалить плейлист") { close(); confirmDelete = true }
                 },
+                allDownloaded = tracks.isNotEmpty() && tracks.all { it.isDownloaded },
+                onDownload = { main.download(tracks) },
             ) { Artwork(tracks.firstOrNull { it.artworkUrl != null }?.artworkUrl, it, corner = 8.dp) }
         }
         if (tracks.isEmpty()) {
@@ -64,6 +67,7 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
                 MenuItem("Играть следующим") { close(); main.playNext(track) }
                 MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
                 MenuItem("В другой плейлист…") { close(); addToPlaylist = track }
+                DownloadMenuItem(track, main, close)
                 MenuItem("Убрать из плейлиста") { close(); main.removeFromPlaylist(playlistId, track) }
             }
         }

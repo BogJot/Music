@@ -42,9 +42,13 @@ data class Track(
     val lastPlayedAt: Long? = null,
     val addedAt: Long? = null,
     val playCount: Int = 0,
+    val downloadState: DownloadState = DownloadState.NONE,
 ) {
     val isPlayable: Boolean get() = playbackUrl != null
+    val isDownloaded: Boolean get() = downloadState == DownloadState.DONE
 }
+
+enum class DownloadState { NONE, QUEUED, DONE }
 
 data class Playlist(val id: Long, val name: String, val sourceUrl: String?)
 
@@ -137,6 +141,27 @@ class LibraryRepository(private val db: MusicDatabase) {
         }
     }
 
+    // ---------- Скачивание ----------
+
+    fun observeDownloaded(): Flow<List<Track>> =
+        tracks.observeDownloaded().map { list -> list.map { it.toModel() } }
+
+    suspend fun queueDownloads(ids: List<Long>) = tracks.queueDownloads(ids)
+
+    /** Следующий трек в очереди скачивания (у которого уже есть звук) и его путь к файлу не нужен. */
+    suspend fun nextQueuedDownload(): Track? = tracks.nextQueuedDownload()?.toModel()
+
+    suspend fun queuedDownloadCount(): Int = tracks.queuedDownloadCount()
+
+    suspend fun markDownloaded(id: Long, path: String) = tracks.setDownload(id, "DONE", path)
+
+    suspend fun clearDownload(id: Long) = tracks.setDownload(id, null, null)
+
+    suspend fun localPathOf(id: Long): String? = tracks.getById(id)?.localPath
+
+    /** Путь к скачанному файлу по адресу трека (для воспроизведения без сети). */
+    suspend fun localPathFor(playbackUrl: String): String? = tracks.localPathFor(playbackUrl)
+
     suspend fun getTrack(id: Long): Track? = tracks.getById(id)?.toModel()
 
     suspend fun removeFromLibrary(trackId: Long) = tracks.setInLibrary(trackId, false, null)
@@ -201,5 +226,10 @@ class LibraryRepository(private val db: MusicDatabase) {
         lastPlayedAt = lastPlayedAt,
         addedAt = addedAt,
         playCount = playCount,
+        downloadState = when (downloadState) {
+            "DONE" -> if (localPath != null) DownloadState.DONE else DownloadState.NONE
+            "QUEUED" -> DownloadState.QUEUED
+            else -> DownloadState.NONE
+        },
     )
 }

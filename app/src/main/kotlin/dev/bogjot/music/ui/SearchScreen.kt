@@ -149,6 +149,7 @@ fun SearchScreen(search: SearchViewModel, main: MainViewModel) {
                                 MenuItem("Играть следующим") { close(); main.playNextRemote(track) }
                                 MenuItem("Добавить в очередь") { close(); main.enqueueRemote(track) }
                                 MenuItem("В библиотеку") { close(); main.saveRemote(track) }
+                                MenuItem("Скачать") { close(); main.downloadRemote(track) }
                                 MenuItem("В плейлист…") { close(); addToPlaylist = track }
                             },
                         )

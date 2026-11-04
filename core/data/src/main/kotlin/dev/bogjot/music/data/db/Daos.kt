@@ -35,6 +35,24 @@ interface TrackDao {
     )
     fun observeForgotten(before: Long, limit: Int): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE download_state = 'DONE' ORDER BY title")
+    fun observeDownloaded(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE download_state = 'QUEUED' AND playback_url IS NOT NULL ORDER BY id LIMIT 1")
+    suspend fun nextQueuedDownload(): TrackEntity?
+
+    @Query("SELECT COUNT(*) FROM tracks WHERE download_state = 'QUEUED'")
+    suspend fun queuedDownloadCount(): Int
+
+    @Query("UPDATE tracks SET download_state = 'QUEUED' WHERE id IN (:ids) AND (download_state IS NULL OR download_state != 'DONE')")
+    suspend fun queueDownloads(ids: List<Long>)
+
+    @Query("UPDATE tracks SET download_state = :state, local_path = :path WHERE id = :id")
+    suspend fun setDownload(id: Long, state: String?, path: String?)
+
+    @Query("SELECT local_path FROM tracks WHERE playback_url = :url AND download_state = 'DONE' LIMIT 1")
+    suspend fun localPathFor(url: String): String?
+
     @Query("SELECT * FROM tracks WHERE origin_service = :service AND origin_id = :originId LIMIT 1")
     suspend fun findByOrigin(service: String, originId: String): TrackEntity?
 

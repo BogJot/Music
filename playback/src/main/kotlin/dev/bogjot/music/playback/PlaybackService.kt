@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -47,7 +48,15 @@ class PlaybackService : MediaSessionService() {
         events = deps.playbackEvents
 
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(ResolvingMediaSourceFactory(deps.streamResolver, deps.okHttpClient, scope))
+            .setMediaSourceFactory(
+                ResolvingMediaSourceFactory(
+                    resolver = deps.streamResolver,
+                    okHttpClient = deps.okHttpClient,
+                    scope = scope,
+                    offlineFiles = deps.offlineFiles,
+                    localDataSourceFactory = DefaultDataSource.Factory(this),
+                ),
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
