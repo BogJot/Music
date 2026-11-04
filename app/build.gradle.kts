@@ -1,0 +1,99 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// Номер сборки на GitHub — чтобы каждая новая версия ставилась поверх старой.
+val buildNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
+
+android {
+    namespace = "dev.bogjot.music"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "dev.bogjot.music"
+        minSdk = 33
+        targetSdk = 36
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber"
+    }
+
+    // Один постоянный ключ подписи: тогда обновления ставятся поверх без удаления приложения.
+    // Ключ лежит в репозитории — для личного приложения это нормально.
+    signingConfigs {
+        create("personal") {
+            storeFile = rootProject.file("keystore/personal.jks")
+            storePassword = "android"
+            keyAlias = "music"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("personal")
+        }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("personal")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    packaging {
+        resources {
+            // Лишние файлы из библиотек NewPipeExtractor (jsoup и др.), мешают сборке.
+            excludes += setOf(
+                "META-INF/README.md",
+                "META-INF/CHANGES",
+                "META-INF/COPYRIGHT",
+                "META-INF/DEPENDENCIES",
+                "META-INF/INDEX.LIST",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+            )
+        }
+    }
+
+    lint {
+        // Проверки стиля не должны останавливать сборку личного приложения.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+dependencies {
+    implementation(project(":playback"))
+    implementation(project(":sources:newpipe"))
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.core.ktx)
+
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    implementation(libs.guava)
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.coroutines.android)
+}

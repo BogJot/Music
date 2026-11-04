@@ -7,4 +7,4 @@ Kotlin · Jetpack Compose · Room · Media3 (ExoPlayer) · NewPipeExtractor.
 - [Архитектура](docs/ARCHITECTURE.md)
 - [План работ по этапам](docs/ROADMAP.md)
 
-Статус: согласование архитектуры, код ещё не начат.
+Статус: этап 1 — фоновый плеер. Готовая сборка: страница **Releases → «Свежая сборка»** (файл Music.apk).
