@@ -43,6 +43,11 @@ data class LinkedCollection(
     val tracks: List<LinkedTrack>,
     /** Сервис отдал не все треки (например, Spotify без входа показывает только первые 100). */
     val truncated: Boolean = false,
+    /**
+     * Постоянный адрес плейлиста. Если плейлист с таким адресом уже есть в библиотеке,
+     * повторное добавление дополняет его новыми треками, а не создаёт копию.
+     */
+    val canonicalUrl: String? = null,
 ) {
     enum class Kind { TRACK, PLAYLIST, ALBUM }
 }

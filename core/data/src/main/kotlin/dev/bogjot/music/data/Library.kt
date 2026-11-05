@@ -199,6 +199,11 @@ class LibraryRepository(private val db: MusicDatabase) {
         return playlists.insert(PlaylistEntity(name = name.trim(), sourceUrl = sourceUrl, createdAt = now, updatedAt = now))
     }
 
+    /** Плейлист, скопированный по этой ссылке раньше (если он ещё есть). */
+    suspend fun findPlaylistBySource(url: String): Long? = playlists.findBySource(url)
+
+    suspend fun playlistTrackIds(playlistId: Long): Set<Long> = playlists.trackIds(playlistId).toSet()
+
     suspend fun renamePlaylist(id: Long, name: String) =
         playlists.rename(id, name.trim(), System.currentTimeMillis())
 
@@ -211,6 +216,15 @@ class LibraryRepository(private val db: MusicDatabase) {
         playlists.addTracks(
             trackIds.distinct().map { PlaylistTrackEntity(playlistId, it, ++position, now) },
         )
+        playlists.touch(playlistId, now)
+    }
+
+    /** Добавить треки в начало плейлиста в том же порядке (для новых лайков). */
+    suspend fun addToPlaylistStart(playlistId: Long, trackIds: List<Long>) = db.withTransaction {
+        val now = System.currentTimeMillis()
+        val ids = trackIds.distinct()
+        val start = playlists.minPosition(playlistId) - ids.size
+        playlists.addTracks(ids.mapIndexed { i, id -> PlaylistTrackEntity(playlistId, id, start + i, now) })
         playlists.touch(playlistId, now)
     }
 

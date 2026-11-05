@@ -48,6 +48,7 @@ sealed interface Route {
     data class PlaylistDetail(val id: Long) : Route
     data object NowPlaying : Route
     data object Diagnostics : Route
+    data object Login : Route
 }
 
 private val tabs = listOf(Route.Home, Route.Search, Route.Library)
@@ -87,7 +88,7 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
         containerColor = AppColors.Background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (current != Route.NowPlaying) {
+            if (current != Route.NowPlaying && current != Route.Login) {
                 Column {
                     if (player.hasMedia) {
                         MiniPlayer(player, main, onOpen = { push(Route.NowPlaying) })
@@ -123,11 +124,19 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
                     onOpenSearch = { switchTab(Route.Search) },
                     onOpenDiagnostics = { push(Route.Diagnostics) },
                     onAddLink = { linkDialog = true },
+                    onSignIn = { push(Route.Login) },
                 )
                 Route.AllTracks -> AllTracksScreen(main, onBack = ::pop)
                 is Route.PlaylistDetail -> PlaylistScreen(route.id, main, onBack = ::pop)
                 Route.NowPlaying -> NowPlayingScreen(player, main, onClose = ::pop)
                 Route.Diagnostics -> DiagnosticsScreen(main, onBack = ::pop)
+                Route.Login -> LoginScreen(
+                    onSignedIn = {
+                        main.onSignedIn(it)
+                        pop()
+                    },
+                    onClose = ::pop,
+                )
             }
         }
     }

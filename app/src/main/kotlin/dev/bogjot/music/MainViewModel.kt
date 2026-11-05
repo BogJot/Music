@@ -12,6 +12,7 @@ import dev.bogjot.music.library.ImportManager
 import dev.bogjot.music.playback.PlaybackContract
 import dev.bogjot.music.player.PlayerConnection
 import dev.bogjot.music.sources.api.RemoteTrack
+import dev.bogjot.music.sources.ytm.YtmSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -181,25 +183,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _linkBusy.value = true
             say("Открываю ссылку…")
             try {
-                when (val result = importManager.import(input)) {
-                    is ImportManager.Result.TrackAdded -> {
-                        if (result.playable) {
-                            say("Добавлено: ${result.artist} — ${result.title}")
-                            if (playIfSingle || !player.state.value.hasMedia) {
-                                library.getTrack(result.trackId)?.toMediaItem()?.let { player.playNow(it) }
-                            }
-                        } else {
-                            say("Добавлено, но на YouTube пока не нашлось: ${result.artist} — ${result.title}")
-                        }
-                    }
-                    is ImportManager.Result.PlaylistImported -> {
-                        val tail = buildString {
-                            if (result.needsMatching) append(" Ищу песни на YouTube в фоне.")
-                            if (result.truncated) append(" Spotify отдал только первые 100 треков.")
-                        }
-                        say("Плейлист «${result.name}»: ${result.count} треков.$tail")
-                    }
-                }
+                report(importManager.import(input), playIfSingle)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -208,6 +192,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _linkBusy.value = false
             }
         }
+    }
+
+    private suspend fun report(result: ImportManager.Result, playIfSingle: Boolean) {
+        when (result) {
+            is ImportManager.Result.TrackAdded -> {
+                if (result.playable) {
+                    say("Добавлено: ${result.artist} — ${result.title}")
+                    if (playIfSingle || !player.state.value.hasMedia) {
+                        library.getTrack(result.trackId)?.toMediaItem()?.let { player.playNow(it) }
+                    }
+                } else {
+                    say("Добавлено, но на YouTube пока не нашлось: ${result.artist} — ${result.title}")
+                }
+            }
+            is ImportManager.Result.PlaylistImported -> {
+                val tail = buildString {
+                    if (result.needsMatching) append(" Ищу песни на YouTube в фоне.")
+                    if (result.truncated) append(" Spotify отдал только первые 100 треков.")
+                }
+                if (result.updated) {
+                    say(
+                        if (result.added == 0) "«${result.name}»: новых треков нет"
+                        else "«${result.name}»: добавлено новых — ${result.added}.$tail",
+                    )
+                } else {
+                    say("Плейлист «${result.name}»: ${result.count} треков.$tail")
+                }
+            }
+        }
+    }
+
+    // ---------- Аккаунт Google (YouTube Music) ----------
+
+    val signedIn: StateFlow<Boolean> = graph.accountStore.session
+        .map { it?.sapisid != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, graph.ytmAccount.isSignedIn)
+
+    fun onSignedIn(session: YtmSession) {
+        graph.accountStore.save(session)
+        say("Вы вошли в Google. Загружаю «Понравившуюся музыку»…")
+        syncLiked()
+    }
+
+    /** Загрузить «Понравившуюся музыку» (в первый раз) или добавить новые лайки. */
+    fun syncLiked() {
+        viewModelScope.launch {
+            _linkBusy.value = true
+            try {
+                graph.syncLiked(force = true)?.let { report(it, playIfSingle = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(e.message ?: e.javaClass.simpleName)
+            } finally {
+                _linkBusy.value = false
+            }
+        }
+    }
+
+    fun signOut() {
+        graph.accountStore.clear()
+        say("Вы вышли из Google. Скопированные лайки остались в библиотеке.")
     }
 
     // ---------- Воспроизведение ----------

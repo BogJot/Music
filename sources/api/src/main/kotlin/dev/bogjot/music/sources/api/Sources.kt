@@ -40,6 +40,10 @@ sealed class SourceException(message: String, cause: Throwable? = null) : IOExce
     class Unavailable(reason: String, cause: Throwable? = null) :
         SourceException("Трек недоступен: $reason", cause)
 
+    /** Нужен вход в аккаунт (или вход устарел). Сообщение показывается как есть. */
+    class Account(reason: String, cause: Throwable? = null) :
+        SourceException(reason, cause)
+
     /** Экстрактор не смог разобрать ответ сервиса — скорее всего, сервис что-то поменял. */
     class ExtractorBroken(detail: String, cause: Throwable? = null) :
         SourceException("Экстрактор не справился (возможно, YouTube что-то поменял): $detail", cause)

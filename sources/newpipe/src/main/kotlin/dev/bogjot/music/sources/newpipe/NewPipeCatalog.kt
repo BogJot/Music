@@ -85,9 +85,10 @@ internal object NewPipeCatalog {
         resolveTrack: suspend (String) -> RemoteTrack,
     ): LinkedCollection {
         if (url.contains("list=LM") || url.contains("list=LL")) {
-            throw SourceException.Unavailable(
-                "«Понравившиеся» всегда закрыты — по ссылке их не прочитать. " +
-                    "Их перенесём через выгрузку Google на следующем шаге.",
+            // Сюда попадаем, только если вход в Google не выполнен (иначе ссылку берёт YtmAccount).
+            throw SourceException.Account(
+                "«Понравившаяся музыка» закрыта для всех, кроме вас. " +
+                    "Войдите в Google: Библиотека → «Войти через Google» — и лайки добавятся сами.",
             )
         }
         val service = NewPipe.getServiceByUrl(url)

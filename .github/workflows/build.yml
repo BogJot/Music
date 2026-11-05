@@ -26,7 +26,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Тесты
-        run: ./gradlew --no-daemon :core:domain:test :sources:newpipe:test :sources:spotify-link:test
+        run: ./gradlew --no-daemon :core:domain:test :sources:newpipe:test :sources:spotify-link:test :sources:ytm-account:test
 
       - name: Сборка
         run: ./gradlew --no-daemon :app:assembleRelease

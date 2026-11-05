@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +58,7 @@ fun LibraryScreen(
     onOpenSearch: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onAddLink: () -> Unit,
+    onSignIn: () -> Unit,
 ) {
     // 0 — плейлисты, 1 — треки, 2 — скачанные.
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -72,6 +75,8 @@ fun LibraryScreen(
     val player by main.player.state.collectAsStateWithLifecycle()
     val downloadProgress by main.downloadProgress.collectAsStateWithLifecycle()
     val downloaded by main.downloadedTracks.collectAsStateWithLifecycle()
+    val signedIn by main.signedIn.collectAsStateWithLifecycle()
+    val busy by main.linkBusy.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -82,6 +87,12 @@ fun LibraryScreen(
                     Box {
                         IconButton(onClick = { menuOpen = true }) { AppIcon(R.drawable.ic_more, "Ещё") }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            if (signedIn) {
+                                MenuItem("Обновить лайки из YouTube Music") { menuOpen = false; main.syncLiked() }
+                                MenuItem("Выйти из Google") { menuOpen = false; main.signOut() }
+                            } else {
+                                MenuItem("Войти через Google") { menuOpen = false; onSignIn() }
+                            }
                             MenuItem("Диагностика") { menuOpen = false; onOpenDiagnostics() }
                         }
                     }
@@ -184,6 +195,9 @@ fun LibraryScreen(
                     }
                 }
             } else if (tab == 0) {
+                item {
+                    LikedCard(signedIn = signedIn, busy = busy, onSignIn = onSignIn, onSync = main::syncLiked)
+                }
                 playlistItems(
                     allCount = all.size,
                     playlists = playlists,
@@ -523,4 +537,37 @@ fun AllTracksScreen(main: MainViewModel, onBack: () -> Unit) {
 fun collectionSubtitle(tracks: List<Track>): String {
     val total = tracks.sumOf { it.durationMs ?: 0L }
     return if (total > 0) "${tracksCount(tracks.size)} • ${formatTotal(total)}" else tracksCount(tracks.size)
+}
+
+/** Перенос «Понравившейся музыки» из YouTube Music: вход или обновление. */
+@Composable
+private fun LikedCard(signedIn: Boolean, busy: Boolean, onSignIn: () -> Unit, onSync: () -> Unit) {
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = AppColors.Card),
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppIcon(R.drawable.ic_thumb_up, null)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+            ) {
+                Text("Лайки из YouTube Music", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (signedIn) "Новые лайки подтягиваются сами (раз в несколько часов)"
+                    else "Войдите в Google, и «Понравившаяся музыка» появится здесь",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary,
+                )
+            }
+            Button(
+                onClick = if (signedIn) onSync else onSignIn,
+                enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+            ) { Text(if (signedIn) "Обновить" else "Войти") }
+        }
+    }
 }

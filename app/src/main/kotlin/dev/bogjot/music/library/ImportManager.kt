@@ -44,6 +44,9 @@ class ImportManager(
             val count: Int,
             val truncated: Boolean,
             val needsMatching: Boolean,
+            /** true — плейлист уже был, в него добавлены только новые треки ([added] штук). */
+            val updated: Boolean = false,
+            val added: Int = count,
         ) : Result
     }
 
@@ -76,12 +79,25 @@ class ImportManager(
         }
 
         val name = collection.title?.takeIf { it.isNotBlank() } ?: "Плейлист"
-        val playlistId = library.createPlaylist(name, sourceUrl = input.trim())
+        val sourceUrl = collection.canonicalUrl ?: input.trim()
+        val existing = collection.canonicalUrl?.let { library.findPlaylistBySource(it) }
+        val playlistId = existing ?: library.createPlaylist(name, sourceUrl = sourceUrl)
+        val before = if (existing != null) library.playlistTrackIds(existing) else emptySet()
         val ids = collection.tracks.map { library.saveTrack(it.toNewTrack()) }
-        library.addToPlaylist(playlistId, ids)
+        val fresh = ids.distinct().filter { it !in before }
+        // В уже существующий плейлист новое добавляем сверху: так лайки идут от новых к старым.
+        if (existing != null) library.addToPlaylistStart(playlistId, fresh) else library.addToPlaylist(playlistId, fresh)
         val needsMatching = collection.tracks.any { !it.playable }
         if (needsMatching) ensureMatching()
-        return Result.PlaylistImported(playlistId, name, ids.size, collection.truncated, needsMatching)
+        return Result.PlaylistImported(
+            playlistId = playlistId,
+            name = name,
+            count = ids.size,
+            truncated = collection.truncated,
+            needsMatching = needsMatching,
+            updated = existing != null,
+            added = fresh.size,
+        )
     }
 
     /**

@@ -262,6 +262,16 @@ OkHttpDataSource → googlevideo / sndcdn
 
 ## 6. Импорт YouTube Music (функция 1): Takeout против YouTube Data API
 
+> **Что сделано на деле (ноябрь 2026):** ни Takeout, ни Data API. «Понравившаяся музыка» читается
+> так же, как это делает сайт music.youtube.com и открытые приложения (Metrolist): вход в Google в
+> WebView → cookie сайта (SAPISID) и `ytcfg` (VISITOR_DATA, DATASYNC_ID, SESSION_INDEX,
+> INNERTUBE_CLIENT_VERSION) → `POST youtubei/v1/browse` с `browseId=VLLM`, клиент `WEB_REMIX`,
+> заголовок `Authorization: SAPISIDHASH <время>_<sha1("время SAPISID https://music.youtube.com")>`,
+> далее страницы по continuation-токенам. Google Cloud не нужен. Код: `:sources:ytm-account`
+> (`YtmAccount`, `LikedParser`), вход — `ui/LoginScreen.kt`, хранение — `account/AccountStore.kt`.
+> Повторная загрузка дополняет тот же плейлист (`LinkedCollection.canonicalUrl`), новые лайки — сверху.
+> Ниже — исходный разбор вариантов.
+
 | | Google Takeout (CSV) | YouTube Data API + OAuth |
 |---|---|---|
 | Что даёт | «Музыка (библиотека и загрузки)» → `music library songs.csv`: ID видео, название, альбом, исполнитель (⚠️ по сторонним описаниям). Плейлисты → CSV с **ID видео** и временем добавления | Плейлисты, элементы плейлистов, лайкнутые видео (`videos.list?myRating=like`), длительность и названия пачками по 50 ID |

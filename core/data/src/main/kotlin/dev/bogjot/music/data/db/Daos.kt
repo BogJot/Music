@@ -124,6 +124,12 @@ interface PlaylistDao {
     @Insert
     suspend fun insert(playlist: PlaylistEntity): Long
 
+    @Query("SELECT id FROM playlists WHERE source_url = :url ORDER BY id LIMIT 1")
+    suspend fun findBySource(url: String): Long?
+
+    @Query("SELECT track_id FROM playlist_tracks WHERE playlist_id = :playlistId")
+    suspend fun trackIds(playlistId: Long): List<Long>
+
     @Query("UPDATE playlists SET name = :name, updated_at = :time WHERE id = :id")
     suspend fun rename(id: Long, name: String, time: Long)
 
@@ -135,6 +141,9 @@ interface PlaylistDao {
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = :playlistId")
     suspend fun maxPosition(playlistId: Long): Int
+
+    @Query("SELECT COALESCE(MIN(position), 0) FROM playlist_tracks WHERE playlist_id = :playlistId")
+    suspend fun minPosition(playlistId: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addTracks(items: List<PlaylistTrackEntity>)

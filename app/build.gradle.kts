@@ -83,6 +83,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":sources:newpipe"))
     implementation(project(":sources:spotify-link"))
+    implementation(project(":sources:ytm-account"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

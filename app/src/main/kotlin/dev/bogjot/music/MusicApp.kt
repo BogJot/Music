@@ -2,6 +2,7 @@ package dev.bogjot.music
 
 import android.app.Application
 import android.content.Context
+import dev.bogjot.music.account.AccountStore
 import dev.bogjot.music.data.LibraryRepository
 import dev.bogjot.music.data.db.MusicDatabase
 import dev.bogjot.music.domain.TrackMatcher
@@ -18,6 +19,7 @@ import dev.bogjot.music.sources.api.SearchProvider
 import dev.bogjot.music.sources.api.StreamResolver
 import dev.bogjot.music.sources.newpipe.NewPipeSource
 import dev.bogjot.music.sources.spotify.SpotifyLinkResolver
+import dev.bogjot.music.sources.ytm.YtmAccount
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +43,8 @@ class MusicApp : Application(), PlaybackDependencies.Provider {
         graph.importManager.ensureMatching()
         // И недокачанное в прошлый раз.
         graph.downloads.ensureRunning()
+        // Новые лайки из YouTube Music — не чаще раза в 6 часов.
+        graph.syncLikedIfDue()
     }
 }
 
@@ -57,6 +61,9 @@ class AppGraph(context: Context) : PlaybackDependencies {
 
     private val newPipe: NewPipeSource = NewPipeSource.create(okHttpClient)
     private val spotify = SpotifyLinkResolver(okHttpClient)
+
+    val accountStore = AccountStore(context)
+    val ytmAccount = YtmAccount(okHttpClient, session = { accountStore.session.value })
 
     override val streamResolver: StreamResolver get() = newPipe
     val metadataProvider: MetadataProvider get() = newPipe
@@ -78,7 +85,7 @@ class AppGraph(context: Context) : PlaybackDependencies {
     val importManager = ImportManager(
         scope = appScope,
         library = library,
-        resolvers = listOf(spotify, newPipe),
+        resolvers = listOf(ytmAccount, spotify, newPipe),
         matcher = matcher,
         // Когда для Spotify-треков нашёлся звук — докачиваем те, что ждут скачивания.
         onMatched = { downloads.ensureRunning() },
@@ -91,7 +98,29 @@ class AppGraph(context: Context) : PlaybackDependencies {
         library.localPathFor(mediaId)?.let(::File)?.takeIf { it.exists() }
     }
 
+    /**
+     * Тихо подтянуть новые лайки, если вы вошли в Google, «Понравившаяся музыка» уже
+     * добавлена и с прошлого раза прошло больше [LIKED_SYNC_EVERY_MS] (или [force]).
+     * Возвращает результат или null, если ничего не делали.
+     */
+    suspend fun syncLiked(force: Boolean): ImportManager.Result? {
+        if (!ytmAccount.isSignedIn) return null
+        if (!force) {
+            if (library.findPlaylistBySource(YtmAccount.LIKED_URL) == null) return null
+            if (System.currentTimeMillis() - accountStore.lastLikedSync < LIKED_SYNC_EVERY_MS) return null
+        }
+        val result = importManager.import(YtmAccount.LIKED_URL)
+        accountStore.lastLikedSync = System.currentTimeMillis()
+        return result
+    }
+
+    fun syncLikedIfDue() {
+        appScope.launch { runCatching { syncLiked(force = false) } }
+    }
+
     override val playbackEvents = PlaybackEvents { trackId ->
         appScope.launch { runCatching { library.markPlayed(trackId) } }
     }
 }
+
+private const val LIKED_SYNC_EVERY_MS = 6L * 60 * 60 * 1000
