@@ -1,6 +1,7 @@
 package dev.bogjot.music.playback
 
 import android.net.Uri
+import dev.bogjot.music.sources.api.ArtworkUrl
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -35,7 +36,7 @@ object PlaybackContract {
                 MediaMetadata.Builder()
                     .setTitle(title)
                     .setArtist(artist)
-                    .setArtworkUri(artworkUrl?.let(Uri::parse))
+                    .setArtworkUri(ArtworkUrl.sized(artworkUrl, 720)?.let(Uri::parse))
                     .setDurationMs(durationMs)
                     .setIsPlayable(true)
                     .setIsBrowsable(false)

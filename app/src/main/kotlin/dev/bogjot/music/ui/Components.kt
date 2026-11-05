@@ -3,11 +3,13 @@
 package dev.bogjot.music.ui
 
 import androidx.annotation.DrawableRes
+import dev.bogjot.music.sources.api.ArtworkUrl
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -78,7 +80,7 @@ fun Artwork(
     corner: Dp = 4.dp,
     playing: Boolean = false,
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .clip(RoundedCornerShape(corner))
             .background(AppColors.Card),
@@ -91,8 +93,11 @@ fun Artwork(
             modifier = Modifier.fillMaxSize(0.4f),
         )
         if (url != null) {
+            // Просим у сервиса картинку под размер места на экране, а не крошечную 60×60.
+            val px = if (constraints.hasBoundedWidth) constraints.maxWidth else 544
+            val sized = remember(url, px) { ArtworkUrl.sized(url, sizeBucket(px)) }
             AsyncImage(
-                model = url,
+                model = sized,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
@@ -553,4 +558,11 @@ fun tracksCount(n: Int): String {
         else -> "треков"
     }
     return "$n $word"
+}
+
+/** Несколько стандартных размеров, чтобы одна обложка не скачивалась в десяти вариантах. */
+private fun sizeBucket(px: Int): Int = when {
+    px <= 226 -> 226
+    px <= 544 -> 544
+    else -> ArtworkUrl.LARGE
 }
