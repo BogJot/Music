@@ -23,9 +23,13 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.junit)
+    // Для живых проверок: найти id исполнителя через поиск NewPipe.
+    testImplementation(project(":sources:newpipe"))
 }
 
 tasks.test {
+    // Проверки с настоящим YouTube Music и LRCLIB — только по флагу -Plive=true (в CI).
+    systemProperty("live", providers.gradleProperty("live").getOrElse("false"))
     testLogging {
         showStandardStreams = true
         events("passed", "skipped", "failed")

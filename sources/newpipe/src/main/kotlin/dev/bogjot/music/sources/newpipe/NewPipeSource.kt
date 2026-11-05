@@ -1,5 +1,7 @@
 package dev.bogjot.music.sources.newpipe
 
+import dev.bogjot.music.sources.api.CatalogItem
+import dev.bogjot.music.sources.api.CatalogSearch
 import dev.bogjot.music.sources.api.ExternalRef
 import dev.bogjot.music.sources.api.HttpProfile
 import dev.bogjot.music.sources.api.LinkResolver
@@ -42,7 +44,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Всё, что связано с NewPipe, живёт только в этом модуле.
  */
 class NewPipeSource private constructor() :
-    StreamResolver, MetadataProvider, SearchProvider, LinkResolver, RelatedProvider {
+    StreamResolver, MetadataProvider, SearchProvider, LinkResolver, RelatedProvider, CatalogSearch {
 
     private class CacheEntry(val stream: ResolvedStream, val validUntilMs: Long)
 
@@ -73,6 +75,22 @@ class NewPipeSource private constructor() :
                 throw mapError(e)
             }
         }
+
+    override suspend fun searchArtists(query: String): List<CatalogItem> = io { NewPipeCatalog.searchArtists(query) }
+
+    override suspend fun searchAlbums(query: String): List<CatalogItem> = io { NewPipeCatalog.searchAlbums(query) }
+
+    override suspend fun suggestions(query: String): List<String> = io { NewPipeCatalog.suggestions(query) }
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw mapError(e)
+        }
+    }
 
     override suspend fun related(url: String): List<RemoteTrack> = withContext(Dispatchers.IO) {
         try {

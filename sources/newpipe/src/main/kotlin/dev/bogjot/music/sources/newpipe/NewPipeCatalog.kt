@@ -1,5 +1,6 @@
 package dev.bogjot.music.sources.newpipe
 
+import dev.bogjot.music.sources.api.CatalogItem
 import dev.bogjot.music.sources.api.ExternalRef
 import dev.bogjot.music.sources.api.LinkedCollection
 import dev.bogjot.music.sources.api.LinkedTrack
@@ -7,7 +8,10 @@ import dev.bogjot.music.sources.api.RemoteTrack
 import dev.bogjot.music.sources.api.SearchSource
 import dev.bogjot.music.sources.api.ServiceId
 import dev.bogjot.music.sources.api.SourceException
+import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.StreamingService
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
@@ -40,6 +44,40 @@ internal object NewPipeCatalog {
             .filter { it.isUsableTrack() }
             .map { it.toRemoteTrack(service, artistIsUploader = isMusicSearch) }
     }
+
+    /** Исполнители в YouTube Music. */
+    fun searchArtists(query: String): List<CatalogItem> =
+        musicSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS)
+            .filterIsInstance<ChannelInfoItem>()
+            .mapNotNull { item ->
+                val id = CHANNEL_ID.find(item.url)?.value ?: return@mapNotNull null
+                CatalogItem(CatalogItem.Kind.ARTIST, id, item.name, null, item.thumbnails.maxByOrNull { it.height }?.url)
+            }
+
+    /** Альбомы и синглы в YouTube Music (открываются как плейлисты). */
+    fun searchAlbums(query: String): List<CatalogItem> =
+        musicSearch(query, YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS)
+            .filterIsInstance<PlaylistInfoItem>()
+            .mapNotNull { item ->
+                val id = PLAYLIST_ID.find(item.url)?.groupValues?.get(1) ?: return@mapNotNull null
+                CatalogItem(
+                    CatalogItem.Kind.PLAYLIST, id, item.name, item.uploaderName,
+                    item.thumbnails.maxByOrNull { it.height }?.url,
+                )
+            }
+
+    /** Подсказки YouTube при наборе запроса. */
+    fun suggestions(query: String): List<String> =
+        if (query.isBlank()) emptyList() else ServiceList.YouTube.suggestionExtractor.suggestionList(query).take(8)
+
+    private fun musicSearch(query: String, filter: String): List<InfoItem> {
+        val service = ServiceList.YouTube
+        val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
+        return SearchInfo.getInfo(service, handler).relatedItems
+    }
+
+    private val CHANNEL_ID = Regex("""UC[\w-]{22}""")
+    private val PLAYLIST_ID = Regex("""[?&]list=([\w-]+)""")
 
     /** То, что YouTube советует после этого трека (песни от 1 до 15 минут). */
     fun related(url: String): List<RemoteTrack> {

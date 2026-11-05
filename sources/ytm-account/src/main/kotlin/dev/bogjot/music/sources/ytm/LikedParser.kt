@@ -55,7 +55,7 @@ object LikedParser {
         return YtmPage(songs, continuation, loggedOut)
     }
 
-    internal fun parseSong(item: JsonObject): YtmSong? {
+    fun parseSong(item: JsonObject): YtmSong? {
         val flex = (item["flexColumns"] as? JsonArray).orEmpty().map { col ->
             col.path("musicResponsiveListItemFlexColumnRenderer", "text")
         }
@@ -101,23 +101,7 @@ object LikedParser {
         return parts.fold(0L) { acc, p -> acc * 60 + p } * 1000
     }
 
-    /** Первый объект с ключом [key] при обходе в глубину. */
-    private fun findFirst(element: JsonElement, key: String): JsonObject? = when (element) {
-        is JsonObject -> (element[key] as? JsonObject)
-            ?: element.values.firstNotNullOfOrNull { findFirst(it, key) }
-        is JsonArray -> element.firstNotNullOfOrNull { findFirst(it, key) }
-        else -> null
-    }
-
-    private fun JsonElement.path(vararg keys: String): JsonElement? {
-        var current: JsonElement? = this
-        for (k in keys) current = (current as? JsonObject)?.get(k) ?: return null
-        return current
-    }
-
     private fun JsonElement.runs(): List<JsonElement>? = (path("runs") as? JsonArray)?.toList()
-
-    private fun JsonElement.string(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     private fun JsonArray?.orEmpty(): List<JsonElement> = this?.toList() ?: emptyList()
 }

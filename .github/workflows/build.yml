@@ -35,7 +35,7 @@ jobs:
       # с серверов GitHub YouTube иногда просит капчу, это не ошибка приложения.
       - name: Живые проверки сервисов
         continue-on-error: true
-        run: ./gradlew --no-daemon :sources:spotify-link:test :sources:newpipe:test -Plive=true
+        run: ./gradlew --no-daemon :sources:spotify-link:test :sources:newpipe:test :sources:ytm-account:test -Plive=true --continue
 
       - name: Схема базы данных
         if: always()

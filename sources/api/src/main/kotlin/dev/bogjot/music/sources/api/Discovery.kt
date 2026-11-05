@@ -57,3 +57,30 @@ interface LinkResolver {
     fun supportsLink(input: String): Boolean
     suspend fun resolveLink(input: String): LinkedCollection
 }
+
+/** Исполнитель, альбом/плейлист или песня из каталога (результаты поиска, страницы, подборки). */
+data class CatalogItem(
+    val kind: Kind,
+    /** ARTIST — id канала (UC…), PLAYLIST — id плейлиста (OLAK…, PL…, RD…), SONG — id ролика. */
+    val id: String,
+    val title: String,
+    val subtitle: String?,
+    val artworkUrl: String?,
+) {
+    enum class Kind { ARTIST, PLAYLIST, SONG }
+
+    /** Адрес для открытия: плейлист читается тем же способом, что ссылки. */
+    val url: String
+        get() = when (kind) {
+            Kind.ARTIST -> "https://music.youtube.com/channel/$id"
+            Kind.PLAYLIST -> "https://music.youtube.com/playlist?list=$id"
+            Kind.SONG -> "https://music.youtube.com/watch?v=$id"
+        }
+}
+
+/** Поиск исполнителей и альбомов, подсказки при наборе. */
+interface CatalogSearch {
+    suspend fun searchArtists(query: String): List<CatalogItem>
+    suspend fun searchAlbums(query: String): List<CatalogItem>
+    suspend fun suggestions(query: String): List<String>
+}

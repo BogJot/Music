@@ -20,7 +20,9 @@ import dev.bogjot.music.sources.api.SearchProvider
 import dev.bogjot.music.sources.api.StreamResolver
 import dev.bogjot.music.sources.newpipe.NewPipeSource
 import dev.bogjot.music.sources.spotify.SpotifyLinkResolver
+import dev.bogjot.music.sources.ytm.InnerTube
 import dev.bogjot.music.sources.ytm.YtmAccount
+import dev.bogjot.music.sources.ytm.YtmCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,7 +66,10 @@ class AppGraph(context: Context) : PlaybackDependencies {
     private val spotify = SpotifyLinkResolver(okHttpClient)
 
     val accountStore = AccountStore(context)
-    val ytmAccount = YtmAccount(okHttpClient, session = { accountStore.session.value })
+    /** Внутренний API сайта YouTube Music (с входом и без). */
+    val innerTube = InnerTube(okHttpClient, session = { accountStore.session.value })
+    val ytmAccount = YtmAccount(innerTube)
+    val ytmCatalog = YtmCatalog(innerTube)
 
     override val streamResolver: StreamResolver get() = newPipe
     val metadataProvider: MetadataProvider get() = newPipe
