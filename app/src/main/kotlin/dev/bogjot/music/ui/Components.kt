@@ -214,6 +214,8 @@ fun TrackRow(
     enabled: Boolean = true,
     downloaded: Boolean = false,
     menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
+    /** Ручка для перетаскивания (в очереди и плейлистах). */
+    dragHandle: (@Composable () -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
@@ -274,6 +276,7 @@ fun TrackRow(
                 }
             }
         }
+        dragHandle?.invoke()
     }
 }
 

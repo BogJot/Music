@@ -11,7 +11,12 @@ import dev.bogjot.music.diagnostics.Diagnostics
 import dev.bogjot.music.library.ImportManager
 import dev.bogjot.music.playback.PlaybackContract
 import dev.bogjot.music.player.PlayerConnection
+import dev.bogjot.music.domain.TextNormalizer
+import dev.bogjot.music.sources.api.CatalogItem
+import dev.bogjot.music.sources.api.LinkedCollection
 import dev.bogjot.music.sources.api.RemoteTrack
+import dev.bogjot.music.sources.ytm.ArtistPage
+import dev.bogjot.music.sources.ytm.Lyrics
 import dev.bogjot.music.sources.ytm.YtmAccount
 import dev.bogjot.music.sources.ytm.YtmSession
 import kotlinx.coroutines.CancellationException
@@ -344,8 +349,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val id = importManager.saveRemote(track, addToLibrary = false)
         library.setRating(id, -1)
         graph.radio.dislike(track.artist)
+        library.findPlaylistBySource(YtmAccount.LIKED_URL)?.let { library.removeFromPlaylist(it, id) }
         player.next()
-        say("Не буду предлагать такое")
+        // 👎 и в YouTube Music: его рекомендации тоже учатся.
+        val videoId = YtmAccount.videoIdOf(track.ref.url)
+        if (videoId != null && graph.ytmAccount.isSignedIn) {
+            try {
+                graph.ytmAccount.setRating(videoId, -1)
+                say("Не нравится — и в YouTube Music тоже. Такое больше не предложу")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Не буду предлагать такое (YouTube Music не принял дизлайк: ${e.message})")
+            }
+        } else {
+            say("Не буду предлагать такое")
+        }
     }
 
     // ---------- Замена версии ----------
@@ -406,11 +425,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Сыграть подборку «Похожее» начиная с трека. */
-    fun playRemoteList(tracks: List<RemoteTrack>, start: RemoteTrack) {
+    fun playRemoteList(tracks: List<RemoteTrack>, start: RemoteTrack? = null, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
         graph.radio.stop()
         val items = tracks.map { it.toMediaItem() }
-        player.playList(items, tracks.indexOf(start).coerceAtLeast(0))
+        player.playList(items, start?.let { tracks.indexOf(it) }?.coerceAtLeast(0) ?: 0, shuffle)
     }
+
+    // ---------- Текст песни ----------
+
+    private val lyricsCache = HashMap<String, Lyrics?>()
+
+    /** Текст текущей песни (LRCLIB с привязкой ко времени или YouTube Music). null — не нашли. */
+    suspend fun lyricsFor(state: dev.bogjot.music.player.PlayerUiState): Lyrics? {
+        val key = state.mediaId ?: return null
+        if (lyricsCache.containsKey(key)) return lyricsCache[key]
+        val result = graph.lyrics.find(
+            title = state.title.orEmpty(),
+            artist = state.artist.orEmpty(),
+            durationMs = state.durationMs.takeIf { it > 0 },
+            videoId = YtmAccount.videoIdOf(key),
+        )
+        lyricsCache[key] = result
+        return result
+    }
+
+    // ---------- Каталог: исполнители, альбомы, подборки ----------
+
+    /** Страница исполнителя. Без id — сначала ищем исполнителя по имени. */
+    suspend fun loadArtist(id: String?, name: String): ArtistPage {
+        val channelId = id ?: graph.catalogSearch.searchArtists(TextNormalizer.primaryArtist(name)).firstOrNull()?.id
+            ?: throw IllegalStateException("Исполнитель «$name» не нашёлся в YouTube Music")
+        return graph.ytmCatalog.artist(channelId)
+    }
+
+    /** Треки альбома или плейлиста из каталога. */
+    suspend fun loadCollection(item: CatalogItem): LinkedCollection =
+        graph.linkReader.resolveLink(item.url)
+
+    /** Сохранить альбом/плейлист себе (копией, как при добавлении по ссылке). */
+    fun saveCollection(item: CatalogItem) = importLink(item.url)
 
     fun playNextRemote(track: RemoteTrack) {
         player.playNext(track.toMediaItem())
@@ -463,6 +517,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         say("Плейлист удалён")
     }
 
+    fun reorderPlaylist(playlistId: Long, trackIds: List<Long>) = launchSafely {
+        library.reorderPlaylist(playlistId, trackIds)
+    }
+
     fun removeFromPlaylist(playlistId: Long, track: Track) = launchSafely {
         library.removeFromPlaylist(playlistId, track.id)
     }
@@ -507,3 +565,20 @@ fun RemoteTrack.toMediaItem(trackId: Long? = null): MediaItem = PlaybackContract
     durationMs = durationMs,
     trackId = trackId,
 )
+
+/** Песня из YouTube Music (страница исполнителя и т.п.) → трек для плеера. */
+fun dev.bogjot.music.sources.ytm.YtmSong.toRemote(): RemoteTrack = RemoteTrack(
+    ref = dev.bogjot.music.sources.api.ExternalRef(
+        dev.bogjot.music.sources.api.ServiceId.YOUTUBE_MUSIC,
+        videoId,
+        "https://music.youtube.com/watch?v=$videoId",
+    ),
+    title = title,
+    artist = artist,
+    durationMs = durationMs,
+    artworkUrl = artworkUrl,
+)
+
+/** Трек альбома/плейлиста из каталога → трек для плеера. */
+fun dev.bogjot.music.sources.api.LinkedTrack.toRemote(): RemoteTrack =
+    RemoteTrack(ref = origin, title = title, artist = artist, durationMs = durationMs, artworkUrl = artworkUrl)

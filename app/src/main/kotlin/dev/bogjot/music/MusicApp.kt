@@ -14,6 +14,7 @@ import dev.bogjot.music.playback.AlternativeSources
 import dev.bogjot.music.playback.OfflineFiles
 import dev.bogjot.music.playback.PlaybackDependencies
 import dev.bogjot.music.playback.PlaybackEvents
+import dev.bogjot.music.sources.api.CatalogSearch
 import dev.bogjot.music.sources.api.MetadataProvider
 import dev.bogjot.music.sources.api.RelatedProvider
 import dev.bogjot.music.sources.api.SearchProvider
@@ -21,6 +22,7 @@ import dev.bogjot.music.sources.api.StreamResolver
 import dev.bogjot.music.sources.newpipe.NewPipeSource
 import dev.bogjot.music.sources.spotify.SpotifyLinkResolver
 import dev.bogjot.music.sources.ytm.InnerTube
+import dev.bogjot.music.sources.ytm.LyricsProvider
 import dev.bogjot.music.sources.ytm.YtmAccount
 import dev.bogjot.music.sources.ytm.YtmCatalog
 import kotlinx.coroutines.CoroutineScope
@@ -70,11 +72,16 @@ class AppGraph(context: Context) : PlaybackDependencies {
     val innerTube = InnerTube(okHttpClient, session = { accountStore.session.value })
     val ytmAccount = YtmAccount(innerTube)
     val ytmCatalog = YtmCatalog(innerTube)
+    val lyrics = LyricsProvider(okHttpClient, ytmCatalog)
 
     override val streamResolver: StreamResolver get() = newPipe
     val metadataProvider: MetadataProvider get() = newPipe
     val searchProvider: SearchProvider get() = newPipe
     val relatedProvider: RelatedProvider get() = newPipe
+    val catalogSearch: CatalogSearch get() = newPipe
+
+    /** Чтение альбомов и плейлистов YouTube по ссылке (без сохранения). */
+    val linkReader: dev.bogjot.music.sources.api.LinkResolver get() = newPipe
 
     val database: MusicDatabase = MusicDatabase.create(context)
     val library = LibraryRepository(database)

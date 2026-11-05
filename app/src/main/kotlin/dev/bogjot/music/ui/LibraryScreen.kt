@@ -393,6 +393,7 @@ fun LibraryTrackRow(
     track: Track,
     highlighted: Boolean,
     onClick: () -> Unit,
+    dragHandle: (@Composable () -> Unit)? = null,
     menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val base = when (track.matchStatus) {
@@ -412,6 +413,7 @@ fun LibraryTrackRow(
         downloaded = track.isDownloaded,
         onClick = onClick,
         menu = menu,
+        dragHandle = dragHandle,
     )
 }
 

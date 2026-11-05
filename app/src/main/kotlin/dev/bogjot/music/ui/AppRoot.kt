@@ -22,6 +22,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,7 @@ import dev.bogjot.music.MainViewModel
 import dev.bogjot.music.R
 import dev.bogjot.music.SearchViewModel
 import dev.bogjot.music.player.PlayerUiState
+import dev.bogjot.music.sources.api.CatalogItem
 
 /** Экраны приложения. */
 sealed interface Route {
@@ -49,6 +51,8 @@ sealed interface Route {
     data object NowPlaying : Route
     data object Diagnostics : Route
     data object Login : Route
+    data class Artist(val id: String?, val name: String) : Route
+    data class Collection(val item: CatalogItem) : Route
 }
 
 private val tabs = listOf(Route.Home, Route.Search, Route.Library)
@@ -84,6 +88,14 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
         player.lastError?.let { snackbar.showSnackbar(it) }
     }
 
+    val navigator = remember {
+        Navigator(
+            openArtist = { id, name -> stack = stack.filterNot { it == Route.NowPlaying } + Route.Artist(id, name) },
+            openCollection = { item -> stack = stack.filterNot { it == Route.NowPlaying } + Route.Collection(item) },
+        )
+    }
+
+    CompositionLocalProvider(LocalNavigator provides navigator) {
     Scaffold(
         containerColor = AppColors.Background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -130,6 +142,8 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
                 is Route.PlaylistDetail -> PlaylistScreen(route.id, main, onBack = ::pop)
                 Route.NowPlaying -> NowPlayingScreen(player, main, onClose = ::pop)
                 Route.Diagnostics -> DiagnosticsScreen(main, onBack = ::pop)
+                is Route.Artist -> ArtistScreen(route.id, route.name, main, onBack = ::pop)
+                is Route.Collection -> CollectionScreen(route.item, main, onBack = ::pop)
                 Route.Login -> LoginScreen(
                     onSignedIn = {
                         main.onSignedIn(it)
@@ -139,6 +153,8 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
                 )
             }
         }
+    }
+
     }
 
     val versionTarget by main.versionTarget.collectAsStateWithLifecycle()

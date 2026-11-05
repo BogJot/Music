@@ -20,7 +20,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-data class QueueEntry(val mediaId: String, val title: String, val artist: String, val artworkUri: String?)
+/** Трек очереди; [index] — его место в плеере (при перемешивании список показан в порядке игры). */
+data class QueueEntry(val index: Int, val mediaId: String, val title: String, val artist: String, val artworkUri: String?)
 
 data class PlayerUiState(
     val connected: Boolean = false,
@@ -61,7 +62,9 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            if (events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) {
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_MEDIA_METADATA_CHANGED) ||
+                events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
+            ) {
                 rebuildQueue()
             }
             refresh()
@@ -102,11 +105,25 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
 
     private fun rebuildQueue() {
         val c = controller ?: return
-        queueCache = (0 until c.mediaItemCount).map { i ->
+        queueCache = playOrder(c).map { i ->
             val item = c.getMediaItemAt(i)
             val m = item.mediaMetadata
-            QueueEntry(item.mediaId, m.title?.toString() ?: "…", m.artist?.toString().orEmpty(), m.artworkUri?.toString())
+            QueueEntry(i, item.mediaId, m.title?.toString() ?: "…", m.artist?.toString().orEmpty(), m.artworkUri?.toString())
         }
+    }
+
+    /** Индексы в том порядке, в каком они будут играть (с учётом перемешивания). */
+    private fun playOrder(c: MediaController): List<Int> {
+        val count = c.mediaItemCount
+        val timeline = c.currentTimeline
+        if (!c.shuffleModeEnabled || timeline.windowCount != count) return (0 until count).toList()
+        val order = ArrayList<Int>(count)
+        var i = timeline.getFirstWindowIndex(true)
+        while (i != C.INDEX_UNSET && order.size < count) {
+            order += i
+            i = timeline.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, true)
+        }
+        return if (order.size == count) order else (0 until count).toList()
     }
 
     private fun refresh() {
@@ -205,6 +222,11 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
 
     fun remove(index: Int) = withController { c ->
         if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
+    }
+
+    /** Переставить трек очереди (перетаскиванием). */
+    fun move(from: Int, to: Int) = withController { c ->
+        if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount && from != to) c.moveMediaItem(from, to)
     }
 
     fun clear() = withController { it.clearMediaItems() }

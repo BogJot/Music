@@ -12,6 +12,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
+import dev.bogjot.music.domain.SmartShuffle
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
@@ -47,6 +49,13 @@ class PlaybackService : MediaSessionService() {
     /** Песни (название + исполнитель), для которых уже пробовали другую версию. */
     private val triedAlternative = mutableSetOf<String>()
     private var consecutiveFailures = 0
+    private lateinit var exoPlayer: ExoPlayer
+
+    /** Что играло недавно (mediaId → когда): при перемешивании такие треки уходят в конец. */
+    private val recentlyPlayed = LinkedHashMap<String, Long>()
+
+    /** Очередь, для которой последний раз считали умное перемешивание. */
+    private var shuffledIds: List<String> = emptyList()
     private var errorCounter = 0L
 
     override fun onCreate() {
@@ -80,6 +89,7 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         player.addListener(PlayerListener(player))
+        exoPlayer = player
 
         val builder = MediaSession.Builder(this, player).setCallback(SessionCallback())
         packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
@@ -120,7 +130,33 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             startReportedForCurrent = false
+            // Очередь заменили целиком (включили плейлист) — перемешиваем её по-умному.
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && player.shuffleModeEnabled) {
+                applySmartShuffle(force = false)
+            }
             maybeExtend()
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (shuffleModeEnabled) applySmartShuffle(force = true)
+        }
+
+        /**
+         * Свой порядок перемешивания вместо случайного: без одного исполнителя подряд,
+         * недавно игравшее — в конце. Текущий трек остаётся текущим.
+         */
+        private fun applySmartShuffle(force: Boolean) {
+            val count = player.mediaItemCount
+            if (count < 3) return
+            val ids = (0 until count).map { player.getMediaItemAt(it).mediaId }
+            // Замена одного трека (свежая ссылка, другая версия) — не повод перемешивать заново.
+            if (!force && ids.size == shuffledIds.size && ids.zip(shuffledIds).count { (a, b) -> a != b } <= 1) return
+            shuffledIds = ids
+            val since = System.currentTimeMillis() - RECENT_MS
+            val recent = ids.indices.filter { (recentlyPlayed[ids[it]] ?: 0L) > since }.toSet()
+            val artists = (0 until count).map { player.getMediaItemAt(it).mediaMetadata.artist?.toString().orEmpty() }
+            val order = SmartShuffle.order(artists, player.currentMediaItemIndex, recent)
+            exoPlayer.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -155,6 +191,7 @@ class PlaybackService : MediaSessionService() {
             if (isPlaying) {
                 consecutiveFailures = 0
                 val item = player.currentMediaItem
+                item?.let { rememberPlayed(it.mediaId) }
                 item?.let { refreshedAfterExpiry.remove(it.mediaId) }
                 if (!startReportedForCurrent) {
                     startReportedForCurrent = true
@@ -266,7 +303,14 @@ class PlaybackService : MediaSessionService() {
             Futures.immediateFuture(mediaItems.map(PlaybackContract::withPlaybackUri).toMutableList())
     }
 
+    private fun rememberPlayed(mediaId: String) {
+        recentlyPlayed.remove(mediaId)
+        recentlyPlayed[mediaId] = System.currentTimeMillis()
+        while (recentlyPlayed.size > 500) recentlyPlayed.remove(recentlyPlayed.keys.first())
+    }
+
     private companion object {
+        const val RECENT_MS = 3L * 60 * 60 * 1000
         val EXPIRED_LINK_CODES = setOf(403, 410)
         const val MAX_SKIPS_IN_A_ROW = 3
     }

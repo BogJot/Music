@@ -233,6 +233,12 @@ class LibraryRepository(private val db: MusicDatabase) {
         playlists.touch(playlistId, now)
     }
 
+    /** Новый порядок треков плейлиста (после перетаскивания). */
+    suspend fun reorderPlaylist(playlistId: Long, trackIds: List<Long>) = db.withTransaction {
+        trackIds.forEachIndexed { i, id -> playlists.setPosition(playlistId, id, i) }
+        playlists.touch(playlistId, System.currentTimeMillis())
+    }
+
     suspend fun removeFromPlaylist(playlistId: Long, trackId: Long) {
         playlists.removeTrack(playlistId, trackId)
         playlists.touch(playlistId, System.currentTimeMillis())

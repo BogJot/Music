@@ -1,6 +1,10 @@
 package dev.bogjot.music.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,7 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +50,22 @@ import dev.bogjot.music.player.PlayerUiState
 @Composable
 fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> Unit) {
     val player = main.player
+    val nav = LocalNavigator.current
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    // Очередь можно переставлять пальцем; плееру сообщаем, когда палец отпущен.
+    val listState = rememberLazyListState()
+    var queue by remember(state.queue) { mutableStateOf(state.queue) }
+    val reorder = rememberReorderableLazyListState(listState) { from, to ->
+        val fromKey = from.key as? String ?: return@rememberReorderableLazyListState
+        val toKey = to.key as? String ?: return@rememberReorderableLazyListState
+        queue = queue.toMutableList().apply {
+            val i = indexOfFirst { "q-${it.index}" == fromKey }
+            val j = indexOfFirst { "q-${it.index}" == toKey }
+            if (i >= 0 && j >= 0) add(j, removeAt(i))
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF2E2440), AppColors.Background, AppColors.Background))),
@@ -63,13 +85,27 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
         }
         item {
             Column(Modifier.padding(horizontal = 24.dp)) {
-                Artwork(
-                    url = state.artworkUri,
-                    corner = 12.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f),
-                )
+                // Вместо обложки можно показать текст песни.
+                if (showLyrics) {
+                    LyricsView(
+                        state = state,
+                        main = main,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AppColors.Card),
+                    )
+                } else {
+                    Artwork(
+                        url = state.artworkUri,
+                        corner = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clickable { showLyrics = true },
+                    )
+                }
                 Text(
                     state.title ?: "—",
                     style = MaterialTheme.typography.headlineSmall,
@@ -78,12 +114,16 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 24.dp),
                 )
+                // Нажатие на исполнителя — его страница.
                 Text(
                     if (state.isBuffering) "Загрузка…" else state.artist.orEmpty(),
                     style = MaterialTheme.typography.titleMedium,
                     color = AppColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(enabled = !state.artist.isNullOrBlank()) {
+                        nav.openArtist(null, state.artist.orEmpty())
+                    },
                 )
 
                 var dragging by remember { mutableStateOf(false) }
@@ -122,13 +162,15 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                         .padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Pill(if (showLyrics) "Обложка" else "Текст", selected = showLyrics) { showLyrics = !showLyrics }
+                    Spacer(Modifier.size(12.dp))
                     if (radio.active) {
                         Text("∞ ${radio.title}", color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        RoundButton(R.drawable.ic_thumb_down, "Не нравится", main::dislikeCurrent, size = 44.dp)
-                        Spacer(Modifier.size(12.dp))
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
+                    RoundButton(R.drawable.ic_thumb_down, "Не нравится", main::dislikeCurrent, size = 44.dp)
+                    Spacer(Modifier.size(12.dp))
                     val rating by main.currentRating.collectAsStateWithLifecycle()
                     val liked = rating == 1
                     RoundButton(
@@ -192,19 +234,36 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                 }) { Text("Очистить") }
             }
         }
-        itemsIndexed(state.queue) { index, entry ->
-            TrackRow(
-                title = entry.title,
-                subtitle = entry.artist,
-                artworkUrl = entry.artworkUri,
-                durationMs = null,
-                highlighted = index == state.currentIndex,
-                onClick = { player.playAt(index) },
-                modifier = Modifier.padding(horizontal = 8.dp),
-                menu = { close ->
-                    MenuItem("Убрать из очереди") { close(); player.remove(index) }
-                },
-            )
+        items(queue, key = { "q-${it.index}" }) { entry ->
+            val index = entry.index
+            ReorderableItem(reorder, key = "q-$index") { dragging ->
+                TrackRow(
+                    title = entry.title,
+                    subtitle = entry.artist,
+                    artworkUrl = entry.artworkUri,
+                    durationMs = null,
+                    highlighted = index == state.currentIndex,
+                    onClick = { player.playAt(index) },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    menu = { close ->
+                        MenuItem("Убрать из очереди") { close(); player.remove(index) }
+                    },
+                    // При перемешивании порядок задаёт плеер — перетаскивание выключено.
+                    dragHandle = {
+                        if (!state.shuffle) {
+                            IconButton(
+                                onClick = {},
+                                modifier = Modifier.draggableHandle(
+                                    onDragStopped = {
+                                        val to = queue.indexOfFirst { it.index == index }
+                                        if (to >= 0 && to != index) player.move(index, to)
+                                    },
+                                ),
+                            ) { AppIcon(R.drawable.ic_drag, "Перетащить") }
+                        }
+                    },
+                )
+            }
         }
     }
 }

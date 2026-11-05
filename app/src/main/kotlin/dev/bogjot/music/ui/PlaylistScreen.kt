@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.IconButton
+import dev.bogjot.music.R
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,7 +36,20 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf<Track?>(null) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    // Порядок можно менять пальцем за ручку «=»; в базу сохраняем, когда палец отпущен.
+    val listState = rememberLazyListState()
+    var order by remember(tracks) { mutableStateOf(tracks) }
+    val reorder = rememberReorderableLazyListState(listState) { from, to ->
+        val fromKey = from.key as? Long ?: return@rememberReorderableLazyListState
+        val toKey = to.key as? Long ?: return@rememberReorderableLazyListState
+        order = order.toMutableList().apply {
+            val i = indexOfFirst { it.id == fromKey }
+            val j = indexOfFirst { it.id == toKey }
+            if (i >= 0 && j >= 0) add(j, removeAt(i))
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             CollectionHeader(
                 title = playlist?.name.orEmpty(),
@@ -58,17 +76,27 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
                 )
             }
         }
-        items(tracks, key = { it.id }) { track ->
-            LibraryTrackRow(
-                track = track,
-                highlighted = player.mediaId != null && player.mediaId == track.playbackUrl,
-                onClick = { main.playTracks(tracks, start = track) },
-            ) { close ->
-                MenuItem("Играть следующим") { close(); main.playNext(track) }
-                MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
-                MenuItem("В другой плейлист…") { close(); addToPlaylist = track }
-                DownloadMenuItem(track, main, close)
-                MenuItem("Убрать из плейлиста") { close(); main.removeFromPlaylist(playlistId, track) }
+        items(order, key = { it.id }) { track ->
+            ReorderableItem(reorder, key = track.id) { dragging ->
+                LibraryTrackRow(
+                    track = track,
+                    highlighted = player.mediaId != null && player.mediaId == track.playbackUrl,
+                    onClick = { main.playTracks(order, start = track) },
+                    dragHandle = {
+                        IconButton(
+                            onClick = {},
+                            modifier = Modifier.draggableHandle(
+                                onDragStopped = { main.reorderPlaylist(playlistId, order.map { it.id }) },
+                            ),
+                        ) { AppIcon(R.drawable.ic_drag, "Перетащить") }
+                    },
+                ) { close ->
+                    MenuItem("Играть следующим") { close(); main.playNext(track) }
+                    MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
+                    MenuItem("В другой плейлист…") { close(); addToPlaylist = track }
+                    DownloadMenuItem(track, main, close)
+                    MenuItem("Убрать из плейлиста") { close(); main.removeFromPlaylist(playlistId, track) }
+                }
             }
         }
     }

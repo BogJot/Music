@@ -155,6 +155,9 @@ interface PlaylistDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addTracks(items: List<PlaylistTrackEntity>)
 
+    @Query("UPDATE playlist_tracks SET position = :position WHERE playlist_id = :playlistId AND track_id = :trackId")
+    suspend fun setPosition(playlistId: Long, trackId: Long, position: Int)
+
     @Query("DELETE FROM playlist_tracks WHERE playlist_id = :playlistId AND track_id = :trackId")
     suspend fun removeTrack(playlistId: Long, trackId: Long)
 }
