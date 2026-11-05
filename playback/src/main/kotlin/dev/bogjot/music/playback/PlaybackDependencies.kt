@@ -13,6 +13,7 @@ interface PlaybackDependencies {
     val playbackEvents: PlaybackEvents
     val offlineFiles: OfflineFiles
     val queueExtender: QueueExtender
+    val alternativeSources: AlternativeSources
 
     interface Provider {
         val playbackDependencies: PlaybackDependencies
@@ -38,4 +39,13 @@ interface QueueExtender {
 
     /** Следующая порция треков (элементы уже готовы для плеера). */
     suspend fun nextBatch(current: androidx.media3.common.MediaItem?): List<androidx.media3.common.MediaItem>
+}
+
+/**
+ * Запасная версия песни: если YouTube упорно не отдаёт звук (ошибка 403), плеер просит
+ * другой ролик с той же песней (клип, другая загрузка) вместо того, чтобы пропускать её.
+ */
+fun interface AlternativeSources {
+    /** Адрес другой версии или null, если подходящей нет. */
+    suspend fun alternativeFor(url: String, title: String, artist: String, durationMs: Long?): String?
 }

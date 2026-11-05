@@ -10,6 +10,7 @@ import dev.bogjot.music.library.Downloads
 import dev.bogjot.music.library.ImportManager
 import dev.bogjot.music.library.Radio
 import dev.bogjot.music.playback.QueueExtender
+import dev.bogjot.music.playback.AlternativeSources
 import dev.bogjot.music.playback.OfflineFiles
 import dev.bogjot.music.playback.PlaybackDependencies
 import dev.bogjot.music.playback.PlaybackEvents
@@ -93,6 +94,15 @@ class AppGraph(context: Context) : PlaybackDependencies {
 
     val radio = Radio(library, newPipe)
     override val queueExtender: QueueExtender get() = radio
+
+    /** Другая версия той же песни на YouTube Music (если текущую YouTube не отдаёт). */
+    override val alternativeSources = AlternativeSources { url, title, artist, durationMs ->
+        val currentId = YtmAccount.videoIdOf(url) ?: return@AlternativeSources null // SoundCloud и т.п.
+        matcher.candidates(title, artist, durationMs)
+            .filter { it.score >= TrackMatcher.MIN_SCORE }
+            .map { it.track.ref.url }
+            .firstOrNull { YtmAccount.videoIdOf(it) != currentId }
+    }
 
     override val offlineFiles = OfflineFiles { mediaId ->
         library.localPathFor(mediaId)?.let(::File)?.takeIf { it.exists() }

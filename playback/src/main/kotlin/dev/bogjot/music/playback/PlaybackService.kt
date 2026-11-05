@@ -37,11 +37,15 @@ class PlaybackService : MediaSessionService() {
     private lateinit var resolver: StreamResolver
     private lateinit var events: PlaybackEvents
     private lateinit var extender: QueueExtender
+    private lateinit var alternatives: AlternativeSources
     private var extending = false
     private var startReportedForCurrent = false
 
     /** Треки, для которых уже один раз обновляли протухшую ссылку (чтобы не зациклиться). */
     private val refreshedAfterExpiry = mutableSetOf<String>()
+
+    /** Песни (название + исполнитель), для которых уже пробовали другую версию. */
+    private val triedAlternative = mutableSetOf<String>()
     private var consecutiveFailures = 0
     private var errorCounter = 0L
 
@@ -51,6 +55,7 @@ class PlaybackService : MediaSessionService() {
         resolver = deps.streamResolver
         events = deps.playbackEvents
         extender = deps.queueExtender
+        alternatives = deps.alternativeSources
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
@@ -175,12 +180,53 @@ class PlaybackService : MediaSessionService() {
                 return
             }
 
+            // Свежая ссылка не помогла: YouTube не отдаёт эту версию. Пробуем другую версию песни.
+            if (item != null && httpError != null && httpError.responseCode in EXPIRED_LINK_CODES) {
+                val meta = item.mediaMetadata
+                val title = meta.title?.toString().orEmpty()
+                val artist = meta.artist?.toString().orEmpty()
+                val key = "$title|$artist"
+                if (title.isNotBlank() && triedAlternative.add(key)) {
+                    publishError("«$title»: YouTube не отдаёт звук этой версии, ищу другую…")
+                    mainScope.launch {
+                        val altUrl = runCatching {
+                            alternatives.alternativeFor(item.mediaId, title, artist, meta.durationMs)
+                        }.getOrNull()
+                        // Пока искали, могли переключить трек — тогда ничего не трогаем.
+                        if (player.currentMediaItem?.mediaId != item.mediaId) return@launch
+                        if (altUrl != null) {
+                            val replacement = PlaybackContract.withPlaybackUri(item.buildUpon().setMediaId(altUrl).build())
+                            val i = player.currentMediaItemIndex
+                            player.replaceMediaItem(i, replacement)
+                            player.seekTo(i, 0)
+                            player.prepare()
+                            player.play()
+                        } else {
+                            skipBroken(item, "YouTube не отдаёт звук (ошибка ${httpError.responseCode}), другой версии нет")
+                        }
+                    }
+                    return
+                }
+            }
+
+            skipBroken(item, null, error)
+        }
+
+        /** Пропускаем неиграющий трек, но не больше нескольких подряд. */
+        private fun skipBroken(item: MediaItem?, reason: String?, error: PlaybackException? = null) {
             consecutiveFailures++
-            publishError(describe(error, item))
-            // Пропускаем неиграющий трек, но не больше нескольких подряд.
-            if (consecutiveFailures < MAX_SKIPS_IN_A_ROW && player.hasNextMediaItem()) {
+            val title = item?.mediaMetadata?.title ?: "Трек"
+            val text = when {
+                reason != null -> "«$title»: $reason"
+                error != null -> describe(error, item)
+                else -> "«$title»: не играет"
+            }
+            val skipping = consecutiveFailures < MAX_SKIPS_IN_A_ROW && player.hasNextMediaItem()
+            publishError(if (skipping) "$text. Пропускаю." else text)
+            if (skipping) {
                 player.seekToNextMediaItem()
                 player.prepare()
+                player.play()
             }
         }
 
@@ -188,7 +234,10 @@ class PlaybackService : MediaSessionService() {
             val title = item?.mediaMetadata?.title ?: "Трек"
             val reason = error.findCause<SourceException>()?.message
                 ?: error.findCause<HttpDataSource.InvalidResponseCodeException>()
-                    ?.let { "сервер ответил ошибкой ${it.responseCode}" }
+                    ?.let {
+                        if (it.responseCode in EXPIRED_LINK_CODES) "YouTube не отдаёт звук (ошибка ${it.responseCode})"
+                        else "сервер ответил ошибкой ${it.responseCode}"
+                    }
                 ?: when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
