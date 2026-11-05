@@ -86,7 +86,27 @@ class YtmAccount(
         )
     }
 
-    private fun browse(s: YtmSession, browseId: String? = null, continuation: String? = null): JsonElement {
+    /**
+     * Поставить или снять лайк песне в YouTube Music (как кнопка 👍 на сайте).
+     * Бросает [SourceException], если вход не выполнен или YouTube отказал.
+     */
+    suspend fun setLike(videoId: String, liked: Boolean) {
+        withContext(Dispatchers.IO) {
+            val s = session()?.takeIf { it.sapisid != null }
+                ?: throw SourceException.Account(NOT_SIGNED_IN_LIKE)
+            post(s, if (liked) "like/like" else "like/removelike") {
+                putJsonObject("target") { put("videoId", videoId) }
+            }
+        }
+    }
+
+    private fun browse(s: YtmSession, browseId: String? = null, continuation: String? = null): JsonElement =
+        post(s, "browse") {
+            browseId?.let { put("browseId", it) }
+            continuation?.let { put("continuation", it) }
+        }
+
+    private fun post(s: YtmSession, endpoint: String, fill: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonElement {
         val version = s.clientVersion?.takeIf { it.isNotBlank() } ?: DEFAULT_CLIENT_VERSION
         val body = buildJsonObject {
             putJsonObject("context") {
@@ -101,11 +121,10 @@ class YtmAccount(
                     s.dataSyncId?.takeIf { it.isNotBlank() }?.let { put("onBehalfOfUser", it) }
                 }
             }
-            browseId?.let { put("browseId", it) }
-            continuation?.let { put("continuation", it) }
+            fill()
         }
         val request = Request.Builder()
-            .url("$ORIGIN/youtubei/v1/browse?prettyPrint=false")
+            .url("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .header("User-Agent", USER_AGENT)
             .header("Accept-Language", "$hl-$gl,$hl;q=0.9")
@@ -156,6 +175,8 @@ class YtmAccount(
 
         const val NOT_SIGNED_IN =
             "Чтобы добавить «Понравившуюся музыку», войдите в Google: Библиотека → «Войти через Google»."
+        const val NOT_SIGNED_IN_LIKE =
+            "Лайк сохранён только в приложении. Чтобы он ставился и в YouTube Music, войдите в Google (Библиотека)."
         const val SESSION_EXPIRED =
             "Вход в Google устарел. Библиотека → «⋮» → «Выйти из Google», затем войдите снова."
 
@@ -175,6 +196,12 @@ class YtmAccount(
             val text = input.trim()
             if (!text.contains("youtube.com") && !text.contains("youtu.be")) return false
             return Regex("""[?&]list=(LM|LL)(&|#|$)""").containsMatchIn(text)
+        }
+
+        /** ID песни YouTube из адреса (watch?v=…, youtu.be/…); null — это не YouTube. */
+        fun videoIdOf(url: String): String? {
+            if (!url.contains("youtube.com") && !url.contains("youtu.be")) return null
+            return Regex("""(?:[?&]v=|youtu\.be/)([\w-]{11})""").find(url)?.groupValues?.get(1)
         }
 
         /** Заголовок авторизации, как его считает сайт: SHA-1 от «время SAPISID origin». */

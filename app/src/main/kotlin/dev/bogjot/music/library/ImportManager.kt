@@ -10,6 +10,7 @@ import dev.bogjot.music.sources.api.LinkedCollection
 import dev.bogjot.music.sources.api.LinkedTrack
 import dev.bogjot.music.sources.api.RemoteTrack
 import dev.bogjot.music.sources.api.SourceException
+import dev.bogjot.music.sources.ytm.YtmAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -87,6 +88,8 @@ class ImportManager(
         val fresh = ids.distinct().filter { it !in before }
         // В уже существующий плейлист новое добавляем сверху: так лайки идут от новых к старым.
         if (existing != null) library.addToPlaylistStart(playlistId, fresh) else library.addToPlaylist(playlistId, fresh)
+        // Лайки из YouTube Music сразу отмечаем 👍 и в приложении.
+        if (collection.canonicalUrl == YtmAccount.LIKED_URL) library.markLiked(ids)
         val needsMatching = collection.tracks.any { !it.playable }
         if (needsMatching) ensureMatching()
         return Result.PlaylistImported(

@@ -129,7 +129,15 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
-                    RoundButton(R.drawable.ic_thumb_up, "Нравится", main::likeCurrent, size = 44.dp)
+                    val rating by main.currentRating.collectAsStateWithLifecycle()
+                    val liked = rating == 1
+                    RoundButton(
+                        R.drawable.ic_thumb_up,
+                        if (liked) "Убрать лайк" else "Нравится",
+                        main::likeCurrent,
+                        size = 44.dp,
+                        primary = liked,
+                    )
                 }
                 Row(
                     Modifier

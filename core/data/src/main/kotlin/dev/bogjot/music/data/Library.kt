@@ -166,6 +166,11 @@ class LibraryRepository(private val db: MusicDatabase) {
 
     suspend fun setRating(id: Long, rating: Int?) = tracks.setRating(id, rating)
 
+    suspend fun markLiked(ids: List<Long>) = ids.chunked(500).forEach { tracks.markLikedIfUnrated(it) }
+
+    /** Оценка трека, который сейчас играет (по адресу звука); null — без оценки или трека нет в базе. */
+    fun observeRating(playbackUrl: String): Flow<Int?> = tracks.observeRatingByUrl(playbackUrl)
+
     suspend fun dislikedOriginIds(): Set<String> = tracks.dislikedOriginIds().toSet()
 
     suspend fun playedSince(since: Long): Set<String> = tracks.playedSince(since).toSet()

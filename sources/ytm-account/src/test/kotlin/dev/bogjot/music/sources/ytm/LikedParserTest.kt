@@ -100,6 +100,13 @@ class LikedParserTest {
     }
 
     @Test
+    fun videoIds() {
+        assertEquals("dQw4w9WgXcQ", YtmAccount.videoIdOf("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD"))
+        assertEquals("dQw4w9WgXcQ", YtmAccount.videoIdOf("https://youtu.be/dQw4w9WgXcQ?si=1"))
+        assertNull(YtmAccount.videoIdOf("https://soundcloud.com/a/b"))
+    }
+
+    @Test
     fun session() {
         val s = YtmSession(cookie = "HSID=1; SAPISID=abc/def; SID=2", visitorData = null, dataSyncId = null)
         assertEquals("abc/def", s.sapisid)

@@ -56,6 +56,13 @@ interface TrackDao {
     @Query("UPDATE tracks SET rating = :rating WHERE id = :id")
     suspend fun setRating(id: Long, rating: Int?)
 
+    /** Пометить «нравится» те, у которых ещё нет оценки (лайки из YouTube Music). */
+    @Query("UPDATE tracks SET rating = 1 WHERE id IN (:ids) AND rating IS NULL")
+    suspend fun markLikedIfUnrated(ids: List<Long>)
+
+    @Query("SELECT rating FROM tracks WHERE playback_url = :url LIMIT 1")
+    fun observeRatingByUrl(url: String): Flow<Int?>
+
     @Query("SELECT origin_id FROM tracks WHERE rating = -1")
     suspend fun dislikedOriginIds(): List<String>
 

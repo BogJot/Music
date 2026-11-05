@@ -12,6 +12,7 @@ import dev.bogjot.music.library.ImportManager
 import dev.bogjot.music.playback.PlaybackContract
 import dev.bogjot.music.player.PlayerConnection
 import dev.bogjot.music.sources.api.RemoteTrack
+import dev.bogjot.music.sources.ytm.YtmAccount
 import dev.bogjot.music.sources.ytm.YtmSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -296,13 +299,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** «Нравится»: в библиотеку, и лента подстроится под этот трек. */
+    /** Оценка текущего трека: 1 — нравится (кнопка 👍 подсвечена). */
+    val currentRating: StateFlow<Int?> = player.state
+        .map { it.mediaId }
+        .distinctUntilChanged()
+        .flatMapLatest { url -> if (url == null) flowOf(null) else library.observeRating(url) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * 👍: поставить или снять лайк. Лайк сохраняется в приложении (библиотека, лента)
+     * и, если вы вошли в Google, ставится и в YouTube Music.
+     */
     fun likeCurrent() = launchSafely {
         val track = currentAsRemote() ?: return@launchSafely
-        val id = importManager.saveRemote(track)
-        library.setRating(id, 1)
-        graph.radio.like(track.ref.url)
-        say("Нравится — добавлено в библиотеку")
+        val liked = currentRating.value != 1
+        val id = importManager.saveRemote(track, addToLibrary = liked)
+        library.setRating(id, if (liked) 1 else null)
+        if (liked) graph.radio.like(track.ref.url)
+
+        // «Понравившаяся музыка» в приложении — та же, что в YouTube Music.
+        library.findPlaylistBySource(YtmAccount.LIKED_URL)?.let { playlistId ->
+            if (liked) library.addToPlaylistStart(playlistId, listOf(id)) else library.removeFromPlaylist(playlistId, id)
+        }
+
+        val videoId = YtmAccount.videoIdOf(track.ref.url)
+        val local = if (liked) "Нравится — добавлено в библиотеку" else "Лайк снят"
+        when {
+            videoId == null -> say("$local (только в приложении: это не YouTube)")
+            !graph.ytmAccount.isSignedIn -> say("$local. Войдите в Google, чтобы лайки ставились и в YouTube Music")
+            else -> try {
+                graph.ytmAccount.setLike(videoId, liked)
+                say(if (liked) "Нравится — и в YouTube Music тоже" else "Лайк снят и в YouTube Music")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("$local, но YouTube Music не принял лайк: ${e.message}")
+            }
+        }
     }
 
     /** «Не нравится»: пропустить и больше не предлагать этого исполнителя в ленте. */
