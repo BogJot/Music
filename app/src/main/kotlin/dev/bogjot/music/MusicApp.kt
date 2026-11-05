@@ -8,6 +8,7 @@ import dev.bogjot.music.data.db.MusicDatabase
 import dev.bogjot.music.domain.TrackMatcher
 import dev.bogjot.music.library.Downloads
 import dev.bogjot.music.library.ImportManager
+import dev.bogjot.music.library.MoodTagger
 import dev.bogjot.music.library.Radio
 import dev.bogjot.music.playback.QueueExtender
 import dev.bogjot.music.playback.AlternativeSources
@@ -27,6 +28,7 @@ import dev.bogjot.music.sources.newpipe.NewPipeSource
 import dev.bogjot.music.sources.spotify.SpotifyLinkResolver
 import dev.bogjot.music.sources.ytm.InnerTube
 import dev.bogjot.music.sources.ytm.LyricsProvider
+import dev.bogjot.music.sources.ytm.ArtistMoods
 import dev.bogjot.music.sources.ytm.YtmAccount
 import dev.bogjot.music.sources.ytm.YtmCatalog
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +111,14 @@ class AppGraph(context: Context) : PlaybackDependencies {
     )
 
     val radio = Radio(library, newPipe)
+
+    /** Настроения треков (фильтр «Тренировка», «Концентрация»… в плейлистах). */
+    val moodTagger = MoodTagger(
+        scope = appScope,
+        library = library,
+        artistMoods = ArtistMoods(ytmCatalog, newPipe),
+        file = File(context.filesDir, "artist_moods.txt"),
+    )
     override val queueExtender: QueueExtender get() = radio
 
     /** Другая версия той же песни на YouTube Music (если текущую YouTube не отдаёт). */

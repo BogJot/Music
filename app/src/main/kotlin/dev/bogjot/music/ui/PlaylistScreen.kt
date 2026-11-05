@@ -19,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.bogjot.music.domain.MoodCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,6 +37,10 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var addToPlaylist by remember { mutableStateOf<Track?>(null) }
+    var moodFor by remember { mutableStateOf<Track?>(null) }
+    // Выбранное настроение: играть и перемешивать только такие треки.
+    var moodName by rememberSaveable(playlistId) { mutableStateOf<String?>(null) }
+    val mood = MoodCategory.entries.firstOrNull { it.name == moodName }
 
     // Порядок можно менять пальцем за ручку «=»; в базу сохраняем, когда палец отпущен.
     val listState = rememberLazyListState()
@@ -49,15 +55,17 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
         }
     }
 
+    val visible = order.withMood(mood)
+
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             CollectionHeader(
                 title = playlist?.name.orEmpty(),
-                subtitle = "Плейлист • ${collectionSubtitle(tracks)}",
+                subtitle = (mood?.let { "${it.title} • " } ?: "Плейлист • ") + collectionSubtitle(visible),
                 onBack = onBack,
-                onPlay = { main.playTracks(tracks) },
-                onShuffle = { main.playTracks(tracks, shuffle = true) },
-                playEnabled = tracks.any { it.isPlayable },
+                onPlay = { main.playTracks(visible) },
+                onShuffle = { main.playTracks(visible, shuffle = true) },
+                playEnabled = visible.any { it.isPlayable },
                 menu = { close ->
                     MenuItem("Скачать плейлист") { close(); main.download(tracks) }
                     MenuItem("Переименовать") { close(); renaming = true }
@@ -66,6 +74,12 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
                 allDownloaded = tracks.isNotEmpty() && tracks.all { it.isDownloaded },
                 onDownload = { main.download(tracks) },
             ) { Artwork(tracks.firstOrNull { it.artworkUrl != null }?.artworkUrl, it, corner = 8.dp) }
+        }
+        if (tracks.isNotEmpty()) {
+            item { MoodFilterRow(tracks, mood, main) { moodName = it?.name } }
+        }
+        if (mood != null && visible.isEmpty()) {
+            item { EmptyMoodHint(mood) }
         }
         if (tracks.isEmpty()) {
             item {
@@ -76,24 +90,28 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
                 )
             }
         }
-        items(order, key = { it.id }) { track ->
+        items(visible, key = { it.id }) { track ->
             ReorderableItem(reorder, key = track.id) { dragging ->
                 LibraryTrackRow(
                     track = track,
                     highlighted = player.mediaId != null && player.mediaId == track.playbackUrl,
-                    onClick = { main.playTracks(order, start = track) },
+                    onClick = { main.playTracks(visible, start = track) },
+                    // Перетаскивать можно, только когда показан весь плейлист.
                     dragHandle = {
-                        IconButton(
-                            onClick = {},
-                            modifier = Modifier.draggableHandle(
-                                onDragStopped = { main.reorderPlaylist(playlistId, order.map { it.id }) },
-                            ),
-                        ) { AppIcon(R.drawable.ic_drag, "Перетащить") }
+                        if (mood == null) {
+                            IconButton(
+                                onClick = {},
+                                modifier = Modifier.draggableHandle(
+                                    onDragStopped = { main.reorderPlaylist(playlistId, order.map { it.id }) },
+                                ),
+                            ) { AppIcon(R.drawable.ic_drag, "Перетащить") }
+                        }
                     },
                 ) { close ->
                     MenuItem("Играть следующим") { close(); main.playNext(track) }
                     MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
                     MenuItem("В другой плейлист…") { close(); addToPlaylist = track }
+                    MenuItem("Настроение…") { close(); moodFor = track }
                     DownloadMenuItem(track, main, close)
                     MenuItem("Убрать из плейлиста") { close(); main.removeFromPlaylist(playlistId, track) }
                 }
@@ -128,6 +146,13 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
                 }) { Text("Удалить") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } },
+        )
+    }
+    moodFor?.let { track ->
+        MoodDialog(
+            track = track,
+            onSave = { main.setTrackMoods(track, it); moodFor = null },
+            onDismiss = { moodFor = null },
         )
     }
     addToPlaylist?.let { track ->

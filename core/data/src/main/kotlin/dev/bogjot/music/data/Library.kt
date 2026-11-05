@@ -9,6 +9,7 @@ import dev.bogjot.music.data.db.TrackPlaysRow
 import dev.bogjot.music.data.db.PlaylistEntity
 import dev.bogjot.music.data.db.PlaylistTrackEntity
 import dev.bogjot.music.data.db.TrackEntity
+import dev.bogjot.music.domain.MoodCategory
 import dev.bogjot.music.domain.TextNormalizer
 import dev.bogjot.music.sources.api.ServiceId
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +48,12 @@ data class Track(
     val addedAt: Long? = null,
     val playCount: Int = 0,
     val downloadState: DownloadState = DownloadState.NONE,
+    /** Настроения трека (выбранные вручную или определённые автоматически). */
+    val moods: Set<MoodCategory> = emptySet(),
+    /** false — настроение ещё не определяли. */
+    val moodKnown: Boolean = false,
+    /** Настроение выбрано вручную. */
+    val moodManual: Boolean = false,
 ) {
     val isPlayable: Boolean get() = playbackUrl != null
     val isDownloaded: Boolean get() = downloadState == DownloadState.DONE
@@ -208,6 +215,18 @@ class LibraryRepository(private val db: MusicDatabase) {
         stats.insert(PlayEntity(trackId = trackId, playedAt = now))
     }
 
+    // ---------- Настроения ----------
+
+    suspend fun tracksWithoutMood(): List<Track> = tracks.withoutMood().map { it.toModel() }
+
+    suspend fun setMoodAuto(id: Long, moods: Set<MoodCategory>) = tracks.setMoodAuto(id, MoodCategory.format(moods))
+
+    /** null — снова определять автоматически. */
+    suspend fun setMoodManual(id: Long, moods: Set<MoodCategory>?) =
+        tracks.setMoodManual(id, moods?.let(MoodCategory::format))
+
+    suspend fun resetMoodAuto() = tracks.resetMoodAuto()
+
     /** Статистика прослушиваний за период. */
     suspend fun stats(period: StatsPeriod): Stats {
         val rows: List<TrackPlaysRow>
@@ -307,6 +326,9 @@ class LibraryRepository(private val db: MusicDatabase) {
             "QUEUED" -> DownloadState.QUEUED
             else -> DownloadState.NONE
         },
+        moods = MoodCategory.parse(moodManual ?: moodAuto),
+        moodKnown = moodManual != null || moodAuto != null,
+        moodManual = moodManual != null,
     )
 }
 

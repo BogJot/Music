@@ -27,68 +27,54 @@ enum class MoodCategory(val title: String, val keywords: List<String>) {
 }
 
 /**
- * Что YouTube Music относит к каждому настроению: конкретные песни (id роликов) и
- * исполнители (сколько раз встречались в подборках настроения).
+ * Настроение по словам в названиях: подборки, где встречается исполнитель
+ * («Мощь Ню-Метал», «Классика для концентрации», «Sad Songs»…), и название самой песни.
+ * Слово ищется с начала слова: «рок» найдётся в «Рок-хиты», но не в «Широкий».
  */
-class MoodIndex(
-    val videoIds: Map<MoodCategory, Set<String>>,
-    val artists: Map<MoodCategory, Map<String, Int>>,
-    val builtAt: Long,
-) {
-    val isEmpty: Boolean get() = videoIds.values.all { it.isEmpty() } && artists.values.all { it.isEmpty() }
+object MoodKeywords {
 
-    /** Настроения трека; пусто — определить не удалось. */
-    fun classify(videoId: String?, artist: String): Set<MoodCategory> {
-        val keys = artistKeys(artist)
-        val scores = MoodCategory.entries.associateWith { cat -> keys.sumOf { artists[cat]?.get(it) ?: 0 } }
-        val total = scores.values.sum()
-        return MoodCategory.entries.filter { cat ->
-            // Сама песня есть в подборке настроения — точно оно.
-            (videoId != null && videoIds[cat]?.contains(videoId) == true) ||
-                // Исполнитель часто встречается в подборках этого настроения (и заметная доля от всех его появлений).
-                (scores.getValue(cat) >= MIN_ARTIST_HITS && scores.getValue(cat).toDouble() / total >= MIN_SHARE)
-        }.toSet()
+    private val words: Map<MoodCategory, List<String>> = mapOf(
+        MoodCategory.WORKOUT to listOf(
+            "workout", "gym", "fitness", "тренир", "спорт", "energy", "энерг", "заряд", "power", "мощ",
+            "metal", "метал", "rock", "рок", "punk", "панк", "hardstyle", "hardcore", "hard rock", "phonk", "фонк",
+            "drum & bass", "drum and bass", "dnb", "edm", "adrenaline", "адренал", "beast", "pump", "nu-metal", "ню-метал",
+            "trap", "трэп", "rage",
+        ),
+        MoodCategory.FOCUS to listOf(
+            "focus", "фокус", "концентр", "study", "учеб", "учёб", "lofi", "lo-fi", "instrumental", "инструмент",
+            "classical", "классик", "классич", "piano", "фортепиан", "ambient", "эмбиент", "soundtrack", "саундтрек",
+            "score", "jazz", "джаз", "coding", "deep work", "минимал", "minimal",
+        ),
+        MoodCategory.CHILL to listOf(
+            "chill", "чил", "relax", "расслаб", "спокой", "отдых", "calm", "soft", "мягк", "acoustic", "акуст",
+            "sleep", "сон", "lounge", "лаунж", "mellow", "easy", "лёгк", "легк", "вечерн", "coffee", "кофе",
+            "sunday", "воскрес", "unplugged", "bossa", "босса", "dream", "мечт",
+        ),
+        MoodCategory.PARTY to listOf(
+            "party", "вечеринк", "dance", "танц", "club", "клуб", "house", "хаус", "disco", "диско",
+            "pop", "поп", "reggaeton", "latin", "латин", "friday", "пятниц", "summer", "лето", "летн", "banger",
+            "бэнгер", "fiesta",
+        ),
+        MoodCategory.SAD to listOf(
+            "sad", "грус", "печал", "heartbreak", "heartbroken", "broken heart", "разбит", "melanchol", "меланх",
+            "тоск", "cry", "слез", "слёз", "alone", "lonely", "одинок", "одиноч", "emo", "эмо", "rainy", "дожд",
+            "ballad", "баллад", "tears", "depress", "депресс", "breakup", "расстав",
+        ),
+    )
+
+    private val patterns: Map<MoodCategory, List<Regex>> = words.mapValues { (_, list) ->
+        list.map { Regex("(^|[^\\p{L}\\p{N}])" + Regex.escape(it), RegexOption.IGNORE_CASE) }
     }
 
-    /** Простой текстовый формат для хранения в файле. */
-    fun serialize(): String = buildString {
-        append("built\t").append(builtAt).append('\n')
-        videoIds.forEach { (cat, ids) -> ids.forEach { append("V\t").append(cat.name).append('\t').append(it).append('\n') } }
-        artists.forEach { (cat, map) ->
-            map.forEach { (a, n) -> append("A\t").append(cat.name).append('\t').append(a).append('\t').append(n).append('\n') }
-        }
+    /** Сколько раз слова каждого настроения встретились в [texts] (не больше одного раза на текст). */
+    fun score(texts: List<String>): Map<MoodCategory, Int> = MoodCategory.entries.associateWith { cat ->
+        texts.count { text -> patterns.getValue(cat).any { it.containsMatchIn(text) } }
     }
 
-    companion object {
-        const val MIN_ARTIST_HITS = 2
-        const val MIN_SHARE = 0.25
-
-        /** Ключи исполнителей: «A feat. B & C» → [a, b, c] в нормальной форме. */
-        fun artistKeys(artist: String): List<String> =
-            TrackMatcher.allArtists(artist).map { TextNormalizer.normalize(it) }.filter { it.isNotEmpty() }.distinct()
-
-        fun deserialize(text: String): MoodIndex? {
-            var built = 0L
-            val ids = mutableMapOf<MoodCategory, MutableSet<String>>()
-            val artists = mutableMapOf<MoodCategory, MutableMap<String, Int>>()
-            text.lineSequence().forEach { line ->
-                val p = line.split('\t')
-                when (p.firstOrNull()) {
-                    "built" -> built = p.getOrNull(1)?.toLongOrNull() ?: 0L
-                    "V" -> {
-                        val cat = MoodCategory.entries.firstOrNull { it.name == p.getOrNull(1) } ?: return@forEach
-                        p.getOrNull(2)?.let { ids.getOrPut(cat) { mutableSetOf() } += it }
-                    }
-                    "A" -> {
-                        val cat = MoodCategory.entries.firstOrNull { it.name == p.getOrNull(1) } ?: return@forEach
-                        val name = p.getOrNull(2) ?: return@forEach
-                        val n = p.getOrNull(3)?.toIntOrNull() ?: return@forEach
-                        artists.getOrPut(cat) { mutableMapOf() }[name] = n
-                    }
-                }
-            }
-            if (built == 0L) return null
-            return MoodIndex(ids, artists, built)
-        }
+    /** Настроения с заметным счётом: не меньше [minHits] и не меньше половины лучшего. */
+    fun pick(scores: Map<MoodCategory, Int>, minHits: Int = 1): Set<MoodCategory> {
+        val best = scores.values.maxOrNull() ?: 0
+        if (best < minHits) return emptySet()
+        return scores.filter { it.value >= minHits && it.value * 2 >= best }.keys
     }
 }

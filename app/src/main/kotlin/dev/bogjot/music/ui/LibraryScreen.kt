@@ -49,6 +49,7 @@ import dev.bogjot.music.R
 import dev.bogjot.music.data.DownloadState
 import dev.bogjot.music.data.MatchStatus
 import dev.bogjot.music.data.Track
+import dev.bogjot.music.domain.MoodCategory
 
 @Composable
 fun LibraryScreen(
@@ -499,36 +500,54 @@ fun AllTracksScreen(main: MainViewModel, onBack: () -> Unit) {
     val playlists by main.playlists.collectAsStateWithLifecycle()
     val player by main.player.state.collectAsStateWithLifecycle()
     var addToPlaylist by remember { mutableStateOf<Track?>(null) }
+    var moodFor by remember { mutableStateOf<Track?>(null) }
+    var moodName by rememberSaveable { mutableStateOf<String?>(null) }
+    val mood = MoodCategory.entries.firstOrNull { it.name == moodName }
+    val visible = tracks.withMood(mood)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             CollectionHeader(
                 title = "Мои треки",
-                subtitle = collectionSubtitle(tracks),
+                subtitle = (mood?.let { "${it.title} • " } ?: "") + collectionSubtitle(visible),
                 onBack = onBack,
-                onPlay = { main.playTracks(tracks) },
-                onShuffle = { main.playTracks(tracks, shuffle = true) },
-                playEnabled = tracks.any { it.isPlayable },
+                onPlay = { main.playTracks(visible) },
+                onShuffle = { main.playTracks(visible, shuffle = true) },
+                playEnabled = visible.any { it.isPlayable },
                 menu = null,
                 allDownloaded = tracks.isNotEmpty() && tracks.all { it.isDownloaded },
                 onDownload = { main.download(tracks) },
             ) { LibraryCover(it, corner = 8.dp) }
         }
-        items(tracks, key = { it.id }) { track ->
+        if (tracks.isNotEmpty()) {
+            item { MoodFilterRow(tracks, mood, main) { moodName = it?.name } }
+        }
+        if (mood != null && visible.isEmpty()) {
+            item { EmptyMoodHint(mood) }
+        }
+        items(visible, key = { it.id }) { track ->
             LibraryTrackRow(
                 track = track,
                 highlighted = player.mediaId != null && player.mediaId == track.playbackUrl,
-                onClick = { main.playTracks(tracks, start = track) },
+                onClick = { main.playTracks(visible, start = track) },
             ) { close ->
                 MenuItem("Играть следующим") { close(); main.playNext(track) }
                 MenuItem("Добавить в очередь") { close(); main.enqueue(track) }
                 MenuItem("В плейлист…") { close(); addToPlaylist = track }
+                MenuItem("Настроение…") { close(); moodFor = track }
                 DownloadMenuItem(track, main, close)
                 MenuItem("Убрать из библиотеки") { close(); main.removeFromLibrary(track) }
             }
         }
     }
 
+    moodFor?.let { track ->
+        MoodDialog(
+            track = track,
+            onSave = { main.setTrackMoods(track, it); moodFor = null },
+            onDismiss = { moodFor = null },
+        )
+    }
     addToPlaylist?.let { track ->
         AddToPlaylistDialog(
             playlists = playlists,

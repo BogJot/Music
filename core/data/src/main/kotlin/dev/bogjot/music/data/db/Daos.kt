@@ -60,6 +60,25 @@ interface TrackDao {
     @Query("UPDATE tracks SET rating = 1 WHERE id IN (:ids) AND rating IS NULL")
     suspend fun markLikedIfUnrated(ids: List<Long>)
 
+    /** Треки библиотеки и плейлистов, у которых настроение ещё не определяли. */
+    @Query(
+        """
+        SELECT * FROM tracks WHERE mood_auto IS NULL
+            AND (in_library = 1 OR id IN (SELECT track_id FROM playlist_tracks))
+        """,
+    )
+    suspend fun withoutMood(): List<TrackEntity>
+
+    @Query("UPDATE tracks SET mood_auto = :moods WHERE id = :id")
+    suspend fun setMoodAuto(id: Long, moods: String?)
+
+    @Query("UPDATE tracks SET mood_manual = :moods WHERE id = :id")
+    suspend fun setMoodManual(id: Long, moods: String?)
+
+    /** Индекс настроений обновился — определить заново. */
+    @Query("UPDATE tracks SET mood_auto = NULL")
+    suspend fun resetMoodAuto()
+
     @Query("SELECT rating FROM tracks WHERE playback_url = :url LIMIT 1")
     fun observeRatingByUrl(url: String): Flow<Int?>
 

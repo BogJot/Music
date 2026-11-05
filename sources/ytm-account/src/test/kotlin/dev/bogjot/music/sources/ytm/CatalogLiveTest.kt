@@ -62,15 +62,19 @@ class CatalogLiveTest {
     }
 
     @Test
-    fun moodIndex() = runBlocking {
-        val index = MoodIndexBuilder(catalog, newPipe).build(maxPlaylistsPerMood = 4) { done, total ->
-            if (done == total) println("MOOD INDEX: прочитано плейлистов $done из $total")
+    fun artistMoods() = runBlocking {
+        val moods = ArtistMoods(catalog, newPipe)
+        val artists = listOf(
+            "Deftones", "Ludovico Einaudi", "Rammstein", "Lana Del Rey", "Кино", "Дора",
+            "Miyagi & Andy Panda", "Hans Zimmer", "Billie Eilish", "David Guetta", "kobzx2z", "Нервы",
+        )
+        var known = 0
+        artists.forEach { name ->
+            val r = moods.of(name)
+            if (r.moods.isNotEmpty()) known++
+            println("MOOD $name → ${r.moods.joinToString { it.title }.ifEmpty { "—" }}   ${r.playlistTitles.take(6)}")
         }
-        dev.bogjot.music.domain.MoodCategory.entries.forEach { cat ->
-            println("  ${cat.title}: песен ${index.videoIds[cat]?.size ?: 0}, исполнителей ${index.artists[cat]?.size ?: 0}")
-        }
-        listOf("Deftones", "Ludovico Einaudi", "Rammstein", "Lana Del Rey", "Кино", "Дора", "Miyagi & Andy Panda", "Hans Zimmer")
-            .forEach { println("  $it → " + index.classify(null, it).joinToString { m -> m.title }) }
-        check(!index.isEmpty) { "индекс настроений пуст" }
+        println("MOOD определено: $known из ${artists.size}")
+        check(known > 0)
     }
 }

@@ -42,6 +42,10 @@ data class TrackEntity(
     @ColumnInfo(name = "download_state") val downloadState: String? = null,
     /** 1 — нравится, -1 — не нравится (не предлагать в ленте), null — без оценки. */
     @ColumnInfo(name = "rating") val rating: Int? = null,
+    /** Настроения, определённые автоматически («WORKOUT,FOCUS»); null — ещё не определяли, "" — не нашлось. */
+    @ColumnInfo(name = "mood_auto") val moodAuto: String? = null,
+    /** Настроения, выбранные вручную; если заданы, автоматические не используются. */
+    @ColumnInfo(name = "mood_manual") val moodManual: String? = null,
 )
 
 @Entity(tableName = "playlists")

@@ -435,6 +435,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         player.playList(items, start?.let { tracks.indexOf(it) }?.coerceAtLeast(0) ?: 0, shuffle)
     }
 
+    // ---------- Настроения треков ----------
+
+    val moodProgress = graph.moodTagger.progress
+
+    /** Определить настроение треков, у которых его ещё нет. */
+    fun ensureMoods() = graph.moodTagger.ensureRunning()
+
+    /** Выбрать настроение вручную; null — снова определять автоматически. */
+    fun setTrackMoods(track: Track, moods: Set<dev.bogjot.music.domain.MoodCategory>?) = launchSafely {
+        library.setMoodManual(track.id, moods)
+        if (moods == null) graph.moodTagger.ensureRunning()
+    }
+
     // ---------- Статистика ----------
 
     suspend fun stats(period: dev.bogjot.music.data.StatsPeriod): dev.bogjot.music.data.Stats = library.stats(period)
