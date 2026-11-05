@@ -18,6 +18,7 @@ kotlin {
 
 dependencies {
     api(project(":sources:api"))
+    api(project(":core:domain"))
     api(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)

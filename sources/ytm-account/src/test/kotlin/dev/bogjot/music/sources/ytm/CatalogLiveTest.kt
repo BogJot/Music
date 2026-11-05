@@ -60,4 +60,17 @@ class CatalogLiveTest {
         println("YTM lyrics: ${ytm?.take(120)}")
         check(l != null) { "LRCLIB не нашёл текст" }
     }
+
+    @Test
+    fun moodIndex() = runBlocking {
+        val index = MoodIndexBuilder(catalog, newPipe).build(maxPlaylistsPerMood = 4) { done, total ->
+            if (done == total) println("MOOD INDEX: прочитано плейлистов $done из $total")
+        }
+        dev.bogjot.music.domain.MoodCategory.entries.forEach { cat ->
+            println("  ${cat.title}: песен ${index.videoIds[cat]?.size ?: 0}, исполнителей ${index.artists[cat]?.size ?: 0}")
+        }
+        listOf("Deftones", "Ludovico Einaudi", "Rammstein", "Lana Del Rey", "Кино", "Дора", "Miyagi & Andy Panda", "Hans Zimmer")
+            .forEach { println("  $it → " + index.classify(null, it).joinToString { m -> m.title }) }
+        check(!index.isEmpty) { "индекс настроений пуст" }
+    }
 }
