@@ -37,7 +37,7 @@ object MoodKeywords {
         MoodCategory.WORKOUT to listOf(
             "workout", "gym", "fitness", "тренир", "спорт", "energy", "энерг", "заряд", "power", "мощ",
             "metal", "метал", "rock", "рок", "punk", "панк", "hardstyle", "hardcore", "hard rock", "phonk", "фонк",
-            "drum & bass", "drum and bass", "dnb", "edm", "adrenaline", "адренал", "beast", "pump", "nu-metal", "ню-метал",
+            "drum & bass", "drum and bass", "dnb", "cardio", "кардио", "adrenaline", "адренал", "beast", "pump", "nu-metal", "ню-метал",
             "trap", "трэп", "rage",
         ),
         MoodCategory.FOCUS to listOf(
@@ -52,7 +52,7 @@ object MoodKeywords {
         ),
         MoodCategory.PARTY to listOf(
             "party", "вечеринк", "dance", "танц", "club", "клуб", "house", "хаус", "disco", "диско",
-            "pop", "поп", "reggaeton", "latin", "латин", "friday", "пятниц", "summer", "лето", "летн", "banger",
+            "edm", "reggaeton", "latin", "латин", "friday", "пятниц", "banger",
             "бэнгер", "fiesta",
         ),
         MoodCategory.SAD to listOf(

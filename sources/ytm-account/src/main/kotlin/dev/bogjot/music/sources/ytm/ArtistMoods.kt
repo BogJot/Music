@@ -23,21 +23,33 @@ class ArtistMoods(
         val artist = found.firstOrNull { TextNormalizer.normalize(it.title) == wanted } ?: found.firstOrNull()
             ?: return Result(emptySet(), emptyList())
         val page = catalog.artist(artist.id)
-        val titles = page.sections
-            .flatMap { section ->
-                val featured = FEATURED.any { it in section.title.lowercase() }
-                section.items.filter { item ->
-                    item.kind == CatalogItem.Kind.PLAYLIST &&
-                        // Подборки редакции YouTube Music (RDCLAK…) или блок «Где встречается».
-                        (featured || item.id.startsWith("RDCLAK"))
-                }
-            }
-            .map { it.title }
-            .distinct()
-        return Result(MoodKeywords.pick(MoodKeywords.score(titles)), titles)
+        val own = editorialTitles(page)
+        val ownMoods = MoodKeywords.pick(MoodKeywords.score(own))
+        if (ownMoods.isNotEmpty()) return Result(ownMoods, own)
+
+        // Своих подборок нет (так бывает у многих русских исполнителей) — смотрим на похожих.
+        val similar = page.sections.flatMap { it.items }.filter { it.kind == CatalogItem.Kind.ARTIST }.take(SIMILAR)
+        val borrowed = similar.flatMap { other ->
+            runCatching { editorialTitles(catalog.artist(other.id)) }.getOrDefault(emptyList())
+        }.distinct()
+        // Чужие подборки — слабый признак: нужно хотя бы два совпадения.
+        return Result(MoodKeywords.pick(MoodKeywords.score(borrowed), minHits = 2), own + borrowed)
     }
+
+    /** Подборки редакции YouTube Music (RDCLAK…) и блок «Где встречается». */
+    private fun editorialTitles(page: ArtistPage): List<String> = page.sections
+        .flatMap { section ->
+            val featured = FEATURED.any { it in section.title.lowercase() }
+            section.items.filter { item ->
+                item.kind == CatalogItem.Kind.PLAYLIST && (featured || item.id.startsWith("RDCLAK"))
+            }
+        }
+        .map { it.title }
+        .filterNot { it.startsWith("Presenting") || it.startsWith("Только ") || it.startsWith("This Is") }
+        .distinct()
 
     private companion object {
         val FEATURED = listOf("встречается", "featured")
+        const val SIMILAR = 3
     }
 }
