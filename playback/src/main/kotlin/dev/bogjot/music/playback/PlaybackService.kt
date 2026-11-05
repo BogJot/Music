@@ -1,6 +1,7 @@
 package dev.bogjot.music.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -11,7 +12,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import dev.bogjot.music.domain.LoudnessLeveler
 import androidx.media3.exoplayer.source.ShuffleOrder
 import dev.bogjot.music.domain.SmartShuffle
 import androidx.media3.session.MediaSession
@@ -24,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -50,6 +56,8 @@ class PlaybackService : MediaSessionService() {
     private val triedAlternative = mutableSetOf<String>()
     private var consecutiveFailures = 0
     private lateinit var exoPlayer: ExoPlayer
+    private lateinit var settings: PlaybackSettings
+    private val leveler = LoudnessLeveler()
 
     /** Что играло недавно (mediaId → когда): при перемешивании такие треки уходят в конец. */
     private val recentlyPlayed = LinkedHashMap<String, Long>()
@@ -66,7 +74,22 @@ class PlaybackService : MediaSessionService() {
         extender = deps.queueExtender
         alternatives = deps.alternativeSources
 
-        val player = ExoPlayer.Builder(this)
+        settings = PlaybackSettings(this)
+        leveler.enabled = settings.values.value.normalize
+        // Свой «звуковой тракт»: стандартный, но с выравниванием громкости.
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .setAudioProcessors(arrayOf(LevelingAudioProcessor(leveler)))
+                .build()
+        }
+
+        val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(
                 ResolvingMediaSourceFactory(
                     resolver = deps.streamResolver,
@@ -103,6 +126,39 @@ class PlaybackService : MediaSessionService() {
             )
         }
         mediaSession = builder.build()
+
+        // Настройки звука меняются на лету.
+        mainScope.launch {
+            settings.values.collect { leveler.enabled = it.normalize }
+        }
+        startFadeLoop(player)
+    }
+
+    /**
+     * Плавный переход: последние N секунд трека громкость плавно уходит в ноль, а новый трек
+     * так же плавно набирает громкость. (Наложения двух песен нет — только затухание/нарастание.)
+     */
+    private fun startFadeLoop(player: ExoPlayer) {
+        mainScope.launch {
+            while (true) {
+                delay(100)
+                val fadeMs = settings.values.value.fadeSeconds * 1000L
+                if (fadeMs <= 0 || !player.isPlaying) {
+                    if (fadeMs <= 0 && player.volume != 1f) player.volume = 1f
+                    continue
+                }
+                val position = player.currentPosition
+                val duration = player.duration
+                val fadeIn = (fadeMs / 2).coerceAtMost(3000)
+                var volume = 1f
+                if (position < fadeIn) volume = minOf(volume, position.toFloat() / fadeIn)
+                if (duration != C.TIME_UNSET && duration > fadeMs * 2 && player.hasNextMediaItem()) {
+                    val left = duration - position
+                    if (left < fadeMs) volume = minOf(volume, left.toFloat() / fadeMs)
+                }
+                player.volume = volume.coerceIn(0.05f, 1f)
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -195,7 +251,7 @@ class PlaybackService : MediaSessionService() {
                 item?.let { refreshedAfterExpiry.remove(it.mediaId) }
                 if (!startReportedForCurrent) {
                     startReportedForCurrent = true
-                    PlaybackContract.trackIdOf(item)?.let { id -> runCatching { events.onTrackStarted(id) } }
+                    item?.let { runCatching { events.onTrackStarted(PlaybackContract.trackIdOf(it), it) } }
                 }
             }
         }

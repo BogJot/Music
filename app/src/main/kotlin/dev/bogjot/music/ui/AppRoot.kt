@@ -40,6 +40,7 @@ import dev.bogjot.music.R
 import dev.bogjot.music.SearchViewModel
 import dev.bogjot.music.player.PlayerUiState
 import dev.bogjot.music.sources.api.CatalogItem
+import dev.bogjot.music.sources.ytm.Mood
 
 /** Экраны приложения. */
 sealed interface Route {
@@ -51,8 +52,11 @@ sealed interface Route {
     data object NowPlaying : Route
     data object Diagnostics : Route
     data object Login : Route
+    data object Settings : Route
+    data object Stats : Route
     data class Artist(val id: String?, val name: String) : Route
     data class Collection(val item: CatalogItem) : Route
+    data class MoodPage(val mood: Mood) : Route
 }
 
 private val tabs = listOf(Route.Home, Route.Search, Route.Library)
@@ -127,6 +131,7 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
                     onOpenPlaylist = { push(Route.PlaylistDetail(it)) },
                     onOpenAllTracks = { push(Route.AllTracks) },
                     onAddLink = { linkDialog = true },
+                    onOpenMood = { push(Route.MoodPage(it)) },
                 )
                 Route.Search -> SearchScreen(search, main)
                 Route.Library -> LibraryScreen(
@@ -137,13 +142,18 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
                     onOpenDiagnostics = { push(Route.Diagnostics) },
                     onAddLink = { linkDialog = true },
                     onSignIn = { push(Route.Login) },
+                    onOpenSettings = { push(Route.Settings) },
+                    onOpenStats = { push(Route.Stats) },
                 )
                 Route.AllTracks -> AllTracksScreen(main, onBack = ::pop)
                 is Route.PlaylistDetail -> PlaylistScreen(route.id, main, onBack = ::pop)
                 Route.NowPlaying -> NowPlayingScreen(player, main, onClose = ::pop)
                 Route.Diagnostics -> DiagnosticsScreen(main, onBack = ::pop)
+                Route.Settings -> SettingsScreen(main, onBack = ::pop)
+                Route.Stats -> StatsScreen(main, onBack = ::pop)
                 is Route.Artist -> ArtistScreen(route.id, route.name, main, onBack = ::pop)
                 is Route.Collection -> CollectionScreen(route.item, main, onBack = ::pop)
+                is Route.MoodPage -> MoodScreen(route.mood, main, onBack = ::pop)
                 Route.Login -> LoginScreen(
                     onSignedIn = {
                         main.onSignedIn(it)

@@ -1,7 +1,11 @@
 package dev.bogjot.music.data
 
 import androidx.room.withTransaction
+import dev.bogjot.music.data.db.ArtistPlaysRow
 import dev.bogjot.music.data.db.MusicDatabase
+import dev.bogjot.music.data.db.PlayEntity
+import dev.bogjot.music.data.db.PlayTotalsRow
+import dev.bogjot.music.data.db.TrackPlaysRow
 import dev.bogjot.music.data.db.PlaylistEntity
 import dev.bogjot.music.data.db.PlaylistTrackEntity
 import dev.bogjot.music.data.db.TrackEntity
@@ -72,6 +76,7 @@ class LibraryRepository(private val db: MusicDatabase) {
 
     private val tracks = db.trackDao()
     private val playlists = db.playlistDao()
+    private val stats = db.statsDao()
 
     fun observeLibrary(query: String): Flow<List<Track>> =
         tracks.observeLibrary(TextNormalizer.normalize(query)).map { list -> list.map { it.toModel() } }
@@ -197,7 +202,40 @@ class LibraryRepository(private val db: MusicDatabase) {
         )
     }
 
-    suspend fun markPlayed(trackId: Long) = tracks.markPlayed(trackId, System.currentTimeMillis())
+    suspend fun markPlayed(trackId: Long) = db.withTransaction {
+        val now = System.currentTimeMillis()
+        tracks.markPlayed(trackId, now)
+        stats.insert(PlayEntity(trackId = trackId, playedAt = now))
+    }
+
+    /** Статистика прослушиваний за период. */
+    suspend fun stats(period: StatsPeriod): Stats {
+        val rows: List<TrackPlaysRow>
+        val artistRows: List<ArtistPlaysRow>
+        val totals: PlayTotalsRow
+        if (period.days == null) {
+            rows = stats.topTracksAllTime(TOP)
+            artistRows = stats.artistsAllTime()
+            totals = stats.totalsAllTime()
+        } else {
+            val since = System.currentTimeMillis() - period.days * DAY_MS
+            rows = stats.topTracks(since, TOP)
+            artistRows = stats.artists(since)
+            totals = stats.totals(since)
+        }
+        // «A feat. B» и «A» — один исполнитель.
+        val artists = artistRows
+            .groupBy { TextNormalizer.primaryArtist(it.artist).ifBlank { it.artist } }
+            .map { (name, list) -> name to list.sumOf { it.plays } }
+            .sortedByDescending { it.second }
+            .take(TOP)
+        return Stats(
+            plays = totals.plays,
+            minutes = (totals.durationMs ?: 0L) / 60_000,
+            topTracks = rows.map { it.track.toModel() to it.plays },
+            topArtists = artists,
+        )
+    }
 
     suspend fun createPlaylist(name: String, sourceUrl: String? = null): Long {
         val now = System.currentTimeMillis()
@@ -246,6 +284,8 @@ class LibraryRepository(private val db: MusicDatabase) {
 
     private companion object {
         const val FORGOTTEN_AFTER_MS = 14L * 24 * 60 * 60 * 1000
+        const val DAY_MS = 24L * 60 * 60 * 1000
+        const val TOP = 20
     }
 
     private fun TrackEntity.toModel() = Track(
@@ -269,3 +309,20 @@ class LibraryRepository(private val db: MusicDatabase) {
         },
     )
 }
+
+/** Период статистики; days = null — всё время. */
+enum class StatsPeriod(val title: String, val days: Int?) {
+    WEEK("Неделя", 7),
+    MONTH("Месяц", 30),
+    YEAR("Год", 365),
+    ALL("Всё время", null),
+}
+
+data class Stats(
+    val plays: Int,
+    /** Примерно минут прослушано (по длительности треков). */
+    val minutes: Long,
+    val topTracks: List<Pair<Track, Int>>,
+    val topArtists: List<Pair<String, Int>>,
+)
+

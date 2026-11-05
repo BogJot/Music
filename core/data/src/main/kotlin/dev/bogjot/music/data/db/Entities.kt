@@ -87,3 +87,41 @@ data class PlaylistSummaryRow(
     @ColumnInfo(name = "track_count") val trackCount: Int,
     @ColumnInfo(name = "cover_url") val coverUrl: String?,
 )
+
+/** Одно прослушивание (для статистики «за неделю / месяц / год»). */
+@Entity(
+    tableName = "plays",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["track_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["track_id"]), Index(value = ["played_at"])],
+)
+data class PlayEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "track_id") val trackId: Long,
+    @ColumnInfo(name = "played_at") val playedAt: Long,
+)
+
+/** Трек и сколько раз его слушали. */
+data class TrackPlaysRow(
+    @androidx.room.Embedded val track: TrackEntity,
+    @ColumnInfo(name = "plays") val plays: Int,
+)
+
+/** Исполнитель и сколько раз его слушали. */
+data class ArtistPlaysRow(
+    @ColumnInfo(name = "artist") val artist: String,
+    @ColumnInfo(name = "plays") val plays: Int,
+)
+
+/** Итоги за период: прослушиваний и примерно минут. */
+data class PlayTotalsRow(
+    @ColumnInfo(name = "plays") val plays: Int,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long?,
+)
+

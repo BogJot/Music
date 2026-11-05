@@ -59,6 +59,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val player = PlayerConnection(app, viewModelScope)
 
+    /** Настройки звука (одинаковая громкость, плавный переход). */
+    val playbackSettings = dev.bogjot.music.playback.PlaybackSettings(app)
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     /** Короткие сообщения для всплывающей подсказки внизу экрана. */
@@ -431,6 +434,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val items = tracks.map { it.toMediaItem() }
         player.playList(items, start?.let { tracks.indexOf(it) }?.coerceAtLeast(0) ?: 0, shuffle)
     }
+
+    // ---------- Статистика ----------
+
+    suspend fun stats(period: dev.bogjot.music.data.StatsPeriod): dev.bogjot.music.data.Stats = library.stats(period)
+
+    // ---------- Настроения и жанры ----------
+
+    /** Кнопки настроений и жанров YouTube Music (грузятся один раз). */
+    val moods: StateFlow<List<dev.bogjot.music.sources.ytm.MoodGroup>> = kotlinx.coroutines.flow.flow {
+        emit(runCatching { graph.ytmCatalog.moods() }.getOrDefault(emptyList()))
+    }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    suspend fun moodPlaylists(mood: dev.bogjot.music.sources.ytm.Mood) = graph.ytmCatalog.moodPlaylists(mood)
 
     // ---------- Текст песни ----------
 

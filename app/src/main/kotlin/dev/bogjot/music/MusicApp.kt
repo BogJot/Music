@@ -14,7 +14,11 @@ import dev.bogjot.music.playback.AlternativeSources
 import dev.bogjot.music.playback.OfflineFiles
 import dev.bogjot.music.playback.PlaybackDependencies
 import dev.bogjot.music.playback.PlaybackEvents
+import androidx.media3.common.MediaItem
 import dev.bogjot.music.sources.api.CatalogSearch
+import dev.bogjot.music.sources.api.ExternalRef
+import dev.bogjot.music.sources.api.RemoteTrack
+import dev.bogjot.music.sources.api.ServiceId
 import dev.bogjot.music.sources.api.MetadataProvider
 import dev.bogjot.music.sources.api.RelatedProvider
 import dev.bogjot.music.sources.api.SearchProvider
@@ -140,8 +144,33 @@ class AppGraph(context: Context) : PlaybackDependencies {
         appScope.launch { runCatching { syncLiked(force = false) } }
     }
 
-    override val playbackEvents = PlaybackEvents { trackId ->
-        appScope.launch { runCatching { library.markPlayed(trackId) } }
+    override val playbackEvents = PlaybackEvents { trackId, item ->
+        appScope.launch {
+            runCatching {
+                // Трек не из библиотеки (страница исполнителя, лента…) — запоминаем его тихо,
+                // без добавления в «Мои треки», чтобы он попал в историю и статистику.
+                val id = trackId ?: importManager.saveRemote(item.toRemoteTrack(), addToLibrary = false)
+                library.markPlayed(id)
+            }
+        }
+    }
+
+    private fun MediaItem.toRemoteTrack(): RemoteTrack {
+        val url = mediaId
+        val service = when {
+            "soundcloud.com" in url -> ServiceId.SOUNDCLOUD
+            "music.youtube.com" in url -> ServiceId.YOUTUBE_MUSIC
+            else -> ServiceId.YOUTUBE
+        }
+        val id = YtmAccount.videoIdOf(url) ?: url
+        val meta = mediaMetadata
+        return RemoteTrack(
+            ref = ExternalRef(service, id, url),
+            title = meta.title?.toString().orEmpty(),
+            artist = meta.artist?.toString().orEmpty(),
+            durationMs = meta.durationMs,
+            artworkUrl = meta.artworkUri?.toString(),
+        )
     }
 }
 

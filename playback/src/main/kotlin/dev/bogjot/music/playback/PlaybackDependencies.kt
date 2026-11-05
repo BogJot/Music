@@ -22,8 +22,11 @@ interface PlaybackDependencies {
 
 /** События плеера, которые нужны приложению (например, для истории прослушиваний). */
 fun interface PlaybackEvents {
-    /** Трек из библиотеки начал играть. */
-    fun onTrackStarted(trackId: Long)
+    /**
+     * Трек начал играть. [trackId] — id в библиотеке, если он есть; иначе приложение
+     * само запомнит трек по [item] (для истории и статистики).
+     */
+    fun onTrackStarted(trackId: Long?, item: androidx.media3.common.MediaItem)
 }
 
 /** Скачанные файлы: если трек есть на телефоне, он играет без интернета. */

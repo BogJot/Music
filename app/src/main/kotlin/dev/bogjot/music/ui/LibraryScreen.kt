@@ -59,6 +59,8 @@ fun LibraryScreen(
     onOpenDiagnostics: () -> Unit,
     onAddLink: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenStats: () -> Unit,
 ) {
     // 0 — плейлисты, 1 — треки, 2 — скачанные.
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -93,6 +95,8 @@ fun LibraryScreen(
                             } else {
                                 MenuItem("Войти через Google") { menuOpen = false; onSignIn() }
                             }
+                            MenuItem("Статистика") { menuOpen = false; onOpenStats() }
+                            MenuItem("Настройки звука") { menuOpen = false; onOpenSettings() }
                             MenuItem("Диагностика") { menuOpen = false; onOpenDiagnostics() }
                         }
                     }

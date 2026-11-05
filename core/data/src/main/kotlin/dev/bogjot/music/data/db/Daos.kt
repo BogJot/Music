@@ -161,3 +161,53 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_tracks WHERE playlist_id = :playlistId AND track_id = :trackId")
     suspend fun removeTrack(playlistId: Long, trackId: Long)
 }
+
+@Dao
+interface StatsDao {
+
+    @Insert
+    suspend fun insert(play: PlayEntity)
+
+    @Query(
+        """
+        SELECT t.*, COUNT(p.id) AS plays FROM plays p
+        JOIN tracks t ON t.id = p.track_id
+        WHERE p.played_at >= :since
+        GROUP BY t.id
+        ORDER BY plays DESC, MAX(p.played_at) DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun topTracks(since: Long, limit: Int): List<TrackPlaysRow>
+
+    @Query(
+        """
+        SELECT t.artist AS artist, COUNT(p.id) AS plays FROM plays p
+        JOIN tracks t ON t.id = p.track_id
+        WHERE p.played_at >= :since
+        GROUP BY t.artist
+        ORDER BY plays DESC
+        """,
+    )
+    suspend fun artists(since: Long): List<ArtistPlaysRow>
+
+    @Query(
+        """
+        SELECT COUNT(p.id) AS plays, SUM(t.duration_ms) AS duration_ms FROM plays p
+        JOIN tracks t ON t.id = p.track_id
+        WHERE p.played_at >= :since
+        """,
+    )
+    suspend fun totals(since: Long): PlayTotalsRow
+
+    /** Всё время: по счётчикам треков (они ведутся с самого начала, раньше таблицы plays). */
+    @Query("SELECT *, play_count AS plays FROM tracks WHERE play_count > 0 ORDER BY play_count DESC LIMIT :limit")
+    suspend fun topTracksAllTime(limit: Int): List<TrackPlaysRow>
+
+    @Query("SELECT artist AS artist, SUM(play_count) AS plays FROM tracks WHERE play_count > 0 GROUP BY artist ORDER BY plays DESC")
+    suspend fun artistsAllTime(): List<ArtistPlaysRow>
+
+    @Query("SELECT SUM(play_count) AS plays, SUM(play_count * COALESCE(duration_ms, 0)) AS duration_ms FROM tracks")
+    suspend fun totalsAllTime(): PlayTotalsRow
+}
+

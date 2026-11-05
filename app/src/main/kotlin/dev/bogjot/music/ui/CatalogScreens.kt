@@ -27,6 +27,7 @@ import dev.bogjot.music.sources.api.LinkedCollection
 import dev.bogjot.music.sources.api.RemoteTrack
 import dev.bogjot.music.sources.ytm.ArtistPage
 import dev.bogjot.music.sources.ytm.CatalogSection
+import dev.bogjot.music.sources.ytm.Mood
 import dev.bogjot.music.toRemote
 import kotlinx.coroutines.CancellationException
 
@@ -204,3 +205,18 @@ private fun ErrorPage(message: String?, onBack: () -> Unit) {
         TextButton(onClick = onBack, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)) { Text("Назад") }
     }
 }
+
+/** Подборки одного настроения или жанра: ряды плейлистов YouTube Music. */
+@Composable
+fun MoodScreen(mood: Mood, main: MainViewModel, onBack: () -> Unit) {
+    val result = load(mood) { main.moodPlaylists(mood) }
+    when {
+        result == null -> Loading()
+        result.isFailure -> ErrorPage(result.exceptionOrNull()?.message, onBack)
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item { ScreenHeader(mood.title, onBack = onBack) }
+            items(result.getOrThrow()) { section -> CatalogRow(section, main) }
+        }
+    }
+}
+

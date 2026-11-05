@@ -1,5 +1,10 @@
 package dev.bogjot.music.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.fillMaxHeight
+import dev.bogjot.music.sources.ytm.Mood
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -62,8 +67,10 @@ fun HomeScreen(
     onOpenPlaylist: (Long) -> Unit,
     onOpenAllTracks: () -> Unit,
     onAddLink: () -> Unit,
+    onOpenMood: (Mood) -> Unit,
 ) {
     val all by main.allTracks.collectAsStateWithLifecycle()
+    val moods by main.moods.collectAsStateWithLifecycle()
     val recent by main.recentTracks.collectAsStateWithLifecycle()
     val frequent by main.frequentTracks.collectAsStateWithLifecycle()
     val forgotten by main.forgottenTracks.collectAsStateWithLifecycle()
@@ -263,6 +270,22 @@ fun HomeScreen(
                     }
                 }
             }
+
+            // ---------- Настроения и жанры (подборки YouTube Music) ----------
+            moods.forEach { group ->
+                item { SectionHeader(group.title, overline = "Подборки YouTube Music") }
+                item {
+                    LazyHorizontalGrid(
+                        rows = GridCells.Fixed(if (group.moods.size > 6) 3 else 2),
+                        modifier = Modifier.height(if (group.moods.size > 6) 172.dp else 112.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(group.moods) { mood -> MoodChip(mood) { onOpenMood(mood) } }
+                    }
+                }
+            }
         }
     }
 
@@ -350,3 +373,34 @@ private fun RadioCard(title: String, subtitle: String, active: Boolean, onClick:
         }
     }
 }
+
+/** Кнопка настроения/жанра с цветной полоской слева, как в YouTube Music. */
+@Composable
+private fun MoodChip(mood: Mood, onClick: () -> Unit) {
+    val stripe = mood.color?.let { Color(it.toInt()) } ?: AppColors.Accent
+    Row(
+        Modifier
+            .width(160.dp)
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(AppColors.Card)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(6.dp)
+                .fillMaxHeight()
+                .background(stripe),
+        )
+        Text(
+            mood.title,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+    }
+}
+
