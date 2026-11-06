@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class, PlayEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -56,9 +56,16 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        /** Версия 6: причина, почему трек не скачался. */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN download_error TEXT")
+            }
+        }
+
         fun create(context: Context): MusicDatabase =
             Room.databaseBuilder(context, MusicDatabase::class.java, "music.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

@@ -128,6 +128,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val downloadedTracks: StateFlow<List<Track>> = library.observeDownloaded()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Не скачавшиеся (с причиной) и ждущие пары на YouTube. */
+    val downloadIssues: StateFlow<List<Track>> = library.observeDownloadIssues()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Ещё раз попробовать скачать всё, что не скачалось. */
+    fun retryDownloads() = launchSafely {
+        val count = downloads.retryFailed()
+        say(if (count > 0) "Пробую скачать заново: $count" else "Нечего перекачивать")
+    }
+
     // ---------- Скачивание ----------
 
     fun download(tracks: List<Track>) {
@@ -381,7 +391,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun chooseVersion(track: Track, version: RemoteTrack) = launchSafely {
         library.replaceSource(track.id, version.ref.url, version.artworkUrl)
-        if (track.isDownloaded || track.downloadState == dev.bogjot.music.data.DownloadState.QUEUED) {
+        if (track.downloadState != dev.bogjot.music.data.DownloadState.NONE) {
             library.getTrack(track.id)?.let { downloads.redownload(it) }
         }
         say("Версия заменена: ${version.artist} — ${version.title}")

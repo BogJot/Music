@@ -38,8 +38,10 @@ data class TrackEntity(
     @ColumnInfo(name = "play_count") val playCount: Int = 0,
     /** Путь к скачанному файлу (если скачан). */
     @ColumnInfo(name = "local_path") val localPath: String? = null,
-    /** null — не скачан, QUEUED — ждёт скачивания, DONE — скачан. */
+    /** null — не скачан, QUEUED — ждёт скачивания, DONE — скачан, FAILED — не удалось. */
     @ColumnInfo(name = "download_state") val downloadState: String? = null,
+    /** Почему не скачалось (для FAILED). */
+    @ColumnInfo(name = "download_error") val downloadError: String? = null,
     /** 1 — нравится, -1 — не нравится (не предлагать в ленте), null — без оценки. */
     @ColumnInfo(name = "rating") val rating: Int? = null,
     /** Настроения, определённые автоматически («WORKOUT,FOCUS»); null — ещё не определяли, "" — не нашлось. */

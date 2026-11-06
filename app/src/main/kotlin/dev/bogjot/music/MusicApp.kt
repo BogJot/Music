@@ -52,8 +52,8 @@ class MusicApp : Application(), PlaybackDependencies.Provider {
         graph = AppGraph(this)
         // Если в прошлый раз поиск пар для Spotify-треков не закончился — продолжаем.
         graph.importManager.ensureMatching()
-        // И недокачанное в прошлый раз.
-        graph.downloads.ensureRunning()
+        // И недокачанное в прошлый раз (не скачавшееся тоже пробуем ещё раз).
+        graph.downloads.resume()
         // Новые лайки из YouTube Music — не чаще раза в 6 часов.
         graph.syncLikedIfDue()
     }
@@ -94,11 +94,16 @@ class AppGraph(context: Context) : PlaybackDependencies {
     val matcher = TrackMatcher(newPipe)
 
     val downloads = Downloads(
+        context = context,
         scope = appScope,
         library = library,
         resolver = newPipe,
         client = okHttpClient,
         dir = File(context.filesDir, "music"),
+        // Если YouTube не отдаёт эту версию — качаем другую версию той же песни.
+        alternative = { url, title, artist, durationMs ->
+            alternativeSources.alternativeFor(url, title, artist, durationMs)
+        },
     )
 
     val importManager = ImportManager(

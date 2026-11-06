@@ -78,6 +78,8 @@ fun LibraryScreen(
     val player by main.player.state.collectAsStateWithLifecycle()
     val downloadProgress by main.downloadProgress.collectAsStateWithLifecycle()
     val downloaded by main.downloadedTracks.collectAsStateWithLifecycle()
+    val downloadIssues by main.downloadIssues.collectAsStateWithLifecycle()
+    var showIssues by rememberSaveable { mutableStateOf(false) }
     val signedIn by main.signedIn.collectAsStateWithLifecycle()
     val busy by main.linkBusy.collectAsStateWithLifecycle()
 
@@ -150,8 +152,11 @@ fun LibraryScreen(
                     ) {
                         Column(Modifier.padding(12.dp)) {
                             Text(
-                                "Скачиваю (осталось ${d.remaining}): ${d.title}" +
-                                    if (d.failed > 0) " · не удалось: ${d.failed}" else "",
+                                if (d.waitingForNetwork) {
+                                    "Нет интернета — докачаю, когда появится (осталось ${d.remaining})"
+                                } else {
+                                    "Скачиваю (осталось ${d.remaining}): ${d.title}"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -164,6 +169,55 @@ fun LibraryScreen(
                                     .fillMaxWidth()
                                     .padding(top = 8.dp),
                             )
+                        }
+                    }
+                }
+            }
+
+            if (tab == 2 && downloadIssues.isNotEmpty()) {
+                val failedCount = downloadIssues.count { it.downloadState == DownloadState.FAILED }
+                val waitingCount = downloadIssues.size - failedCount
+                item {
+                    Card(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = AppColors.Card),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                listOfNotNull(
+                                    if (failedCount > 0) "Не скачались: $failedCount" else null,
+                                    if (waitingCount > 0) "ждут пары на YouTube: $waitingCount" else null,
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Row(
+                                Modifier.padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (failedCount > 0) {
+                                    Pill("Скачать заново", selected = true) { main.retryDownloads() }
+                                }
+                                Pill(if (showIssues) "Скрыть" else "Показать", selected = false) {
+                                    showIssues = !showIssues
+                                }
+                            }
+                        }
+                    }
+                }
+                if (showIssues) {
+                    items(downloadIssues, key = { "issue-${it.id}" }) { track ->
+                        LibraryTrackRow(
+                            track = track,
+                            highlighted = player.mediaId != null && player.mediaId == track.playbackUrl,
+                            onClick = { if (track.isPlayable) main.playTracks(listOf(track)) },
+                        ) { close ->
+                            if (track.isPlayable) {
+                                MenuItem("Скачать заново") { close(); main.download(track) }
+                                MenuItem("Выбрать другую версию…") { close(); main.versionTarget.value = track }
+                            }
+                            MenuItem("Не скачивать") { close(); main.deleteDownload(track) }
                         }
                     }
                 }
@@ -407,7 +461,11 @@ fun LibraryTrackRow(
         MatchStatus.UNCERTAIN -> "≈ ${track.artist}"
         else -> track.artist
     }
-    val subtitle = if (track.downloadState == DownloadState.QUEUED) "ждёт скачивания · $base" else base
+    val subtitle = when (track.downloadState) {
+        DownloadState.QUEUED -> "ждёт скачивания · $base"
+        DownloadState.FAILED -> "не скачалось: ${track.downloadError ?: "ошибка"}"
+        else -> base
+    }
     TrackRow(
         title = track.title,
         subtitle = subtitle,

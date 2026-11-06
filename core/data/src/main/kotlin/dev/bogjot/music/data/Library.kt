@@ -48,6 +48,8 @@ data class Track(
     val addedAt: Long? = null,
     val playCount: Int = 0,
     val downloadState: DownloadState = DownloadState.NONE,
+    /** Почему не скачалось (для [DownloadState.FAILED]). */
+    val downloadError: String? = null,
     /** Настроения трека (выбранные вручную или определённые автоматически). */
     val moods: Set<MoodCategory> = emptySet(),
     /** false — настроение ещё не определяли. */
@@ -59,7 +61,7 @@ data class Track(
     val isDownloaded: Boolean get() = downloadState == DownloadState.DONE
 }
 
-enum class DownloadState { NONE, QUEUED, DONE }
+enum class DownloadState { NONE, QUEUED, DONE, FAILED }
 
 data class Playlist(val id: Long, val name: String, val sourceUrl: String?)
 
@@ -168,6 +170,17 @@ class LibraryRepository(private val db: MusicDatabase) {
     suspend fun markDownloaded(id: Long, path: String) = tracks.setDownload(id, "DONE", path)
 
     suspend fun clearDownload(id: Long) = tracks.setDownload(id, null, null)
+
+    suspend fun markDownloadFailed(id: Long, error: String) = tracks.setDownloadFailed(id, error)
+
+    /** Все не скачавшиеся — снова в очередь. Возвращает, сколько их. */
+    suspend fun retryFailedDownloads(): Int = tracks.retryFailedDownloads()
+
+    suspend fun failUnmatchedDownloads(error: String) = tracks.failUnmatchedDownloads(error)
+
+    /** Не скачавшиеся и ждущие пары на YouTube. */
+    fun observeDownloadIssues(): Flow<List<Track>> =
+        tracks.observeDownloadIssues().map { list -> list.map { it.toModel() } }
 
     suspend fun localPathOf(id: Long): String? = tracks.getById(id)?.localPath
 
@@ -324,8 +337,10 @@ class LibraryRepository(private val db: MusicDatabase) {
         downloadState = when (downloadState) {
             "DONE" -> if (localPath != null) DownloadState.DONE else DownloadState.NONE
             "QUEUED" -> DownloadState.QUEUED
+            "FAILED" -> DownloadState.FAILED
             else -> DownloadState.NONE
         },
+        downloadError = downloadError,
         moods = MoodCategory.parse(moodManual ?: moodAuto),
         moodKnown = moodManual != null || moodAuto != null,
         moodManual = moodManual != null,

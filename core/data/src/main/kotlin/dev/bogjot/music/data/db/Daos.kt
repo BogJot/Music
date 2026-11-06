@@ -44,11 +44,42 @@ interface TrackDao {
     @Query("SELECT COUNT(*) FROM tracks WHERE download_state = 'QUEUED'")
     suspend fun queuedDownloadCount(): Int
 
-    @Query("UPDATE tracks SET download_state = 'QUEUED' WHERE id IN (:ids) AND (download_state IS NULL OR download_state != 'DONE')")
+    @Query(
+        """
+        UPDATE tracks SET download_state = 'QUEUED', download_error = NULL
+        WHERE id IN (:ids) AND (download_state IS NULL OR download_state != 'DONE')
+        """,
+    )
     suspend fun queueDownloads(ids: List<Long>)
 
-    @Query("UPDATE tracks SET download_state = :state, local_path = :path WHERE id = :id")
+    @Query("UPDATE tracks SET download_state = :state, local_path = :path, download_error = NULL WHERE id = :id")
     suspend fun setDownload(id: Long, state: String?, path: String?)
+
+    @Query("UPDATE tracks SET download_state = 'FAILED', local_path = NULL, download_error = :error WHERE id = :id")
+    suspend fun setDownloadFailed(id: Long, error: String)
+
+    /** Не скачавшиеся — снова в очередь. */
+    @Query("UPDATE tracks SET download_state = 'QUEUED', download_error = NULL WHERE download_state = 'FAILED'")
+    suspend fun retryFailedDownloads(): Int
+
+    /** Spotify-треки, для которых не нашлось пары на YouTube: скачивать нечего. */
+    @Query(
+        """
+        UPDATE tracks SET download_state = 'FAILED', download_error = :error
+        WHERE download_state = 'QUEUED' AND playback_url IS NULL AND match_status = 'NOT_FOUND'
+        """,
+    )
+    suspend fun failUnmatchedDownloads(error: String)
+
+    /** Не скачавшиеся и ждущие пары на YouTube — для списка «Не скачались». */
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE download_state = 'FAILED' OR (download_state = 'QUEUED' AND playback_url IS NULL)
+        ORDER BY title
+        """,
+    )
+    fun observeDownloadIssues(): Flow<List<TrackEntity>>
 
     @Query("SELECT local_path FROM tracks WHERE playback_url = :url AND download_state = 'DONE' LIMIT 1")
     suspend fun localPathFor(url: String): String?
