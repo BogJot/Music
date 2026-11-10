@@ -167,6 +167,7 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
 
     }
 
+    VideoEditorHost(main)
     VideoExportDialog(main)
 
     val versionTarget by main.versionTarget.collectAsStateWithLifecycle()

@@ -16,8 +16,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.common.Effect
 import androidx.media3.common.OverlaySettings
 import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -59,12 +61,12 @@ data class VideoSource(
 )
 
 /**
- * «Сохранить как видео»: вертикальное видео со звуком песни, обложкой, названием, исполнителем
- * и полосой длительности из прыгающих в такт полосок; на басах картинка плавно «качает».
- * Готовое видео попадает в Галерею (папка Movies/Music).
+ * «Сохранить как видео»: видео со звуком песни, обложкой, названием, исполнителем и полосой
+ * длительности, которая прыгает в такт музыке. Внешний вид — [VideoStyle] (формат, фон, полоски,
+ * обложка, эффекты). Готовое видео попадает в Галерею (папка Movies/Music).
  *
  * Шаги: звук (скачанный файл или временная загрузка) → разбор громкости по кадрам →
- * сборка видео через Media3 Transformer (картинка + полоса поверх + звук) → в Галерею.
+ * сборка видео через Media3 Transformer (фон-картинка + слои поверх + звук) → в Галерею.
  */
 class VideoExporter(
     private val context: Context,
@@ -72,6 +74,7 @@ class VideoExporter(
     private val library: LibraryRepository,
     private val downloads: Downloads,
     private val client: OkHttpClient,
+    private val styles: VideoStyleStore,
 ) {
     sealed interface State {
         val title: String
@@ -88,13 +91,13 @@ class VideoExporter(
     private val workDir get() = File(context.cacheDir, "video")
 
     /** Начать делать видео (если уже делается другое — не начинаем). Возвращает false, если занято. */
-    fun start(source: VideoSource): Boolean {
+    fun start(source: VideoSource, style: VideoStyle): Boolean {
         if (job?.isActive == true) return false
         val name = "${source.artist} — ${source.title}"
         _state.value = State.Working(name, "Готовлюсь…", 0f)
         job = scope.launch {
             try {
-                val uri = export(source) { stage, fraction -> _state.value = State.Working(name, stage, fraction) }
+                val uri = export(source, style) { stage, fraction -> _state.value = State.Working(name, stage, fraction) }
                 _state.value = State.Done(name, uri)
             } catch (e: CancellationException) {
                 _state.value = null
@@ -118,7 +121,7 @@ class VideoExporter(
         if (job?.isActive != true) _state.value = null
     }
 
-    private suspend fun export(source: VideoSource, report: (String, Float) -> Unit): Uri {
+    private suspend fun export(source: VideoSource, style: VideoStyle, report: (String, Float) -> Unit): Uri {
         val dir = workDir.apply { deleteRecursively(); mkdirs() }
 
         // 1. Звук: скачанный файл или временная загрузка.
@@ -142,11 +145,24 @@ class VideoExporter(
             }
         }
         if (analysis.durationMs <= 0 || analysis.frames.isEmpty()) throw IOException("в файле нет звука")
-        val artwork = withContext(Dispatchers.IO) { loadArtwork(source.artworkUrl) }
+        val artwork = artwork(source.artworkUrl)
+        val custom = if (style.background == BackgroundKind.CUSTOM) {
+            withContext(Dispatchers.IO) { styles.loadCustomBackground() }
+        } else {
+            null
+        }
 
-        // 3. Фон — картинкой; карточка и полоски лягут поверх отдельными слоями.
+        // 3. Фон — картинкой; остальное ляжет поверх отдельными слоями.
         val card = VideoCard(
-            source.title, source.artist, artwork, analysis.durationMs, analysis.frames, analysis.bass, FPS,
+            title = source.title,
+            artist = source.artist,
+            artwork = artwork,
+            customBackground = custom,
+            style = style,
+            durationMs = analysis.durationMs,
+            frames = analysis.frames,
+            bass = analysis.bass,
+            fps = FPS,
         )
         val background = File(dir, "background.png")
         withContext(Dispatchers.Default) {
@@ -175,41 +191,73 @@ class VideoExporter(
         output: File,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
-        // На удар баса всё плавно увеличивается: фон — заметно, карточка с полосками — чуть-чуть.
-        val backgroundPulse = MatrixTransformation { timeUs ->
-            val scale = card.backgroundScale(timeUs)
-            Matrix().apply { setScale(scale, scale) }
-        }
+        val videoEffects = ArrayList<Effect>()
 
-        // Обложка и подписи: слой размером с кадр, увеличивается от центра.
-        val cardBitmap = withContext(Dispatchers.Default) { card.drawCard() }
-        val cardOverlay = object : BitmapOverlay() {
-            override fun getBitmap(presentationTimeUs: Long): Bitmap = cardBitmap
-
-            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                val scale = card.cardScale(presentationTimeUs)
-                return StaticOverlaySettings.Builder().setScale(scale, scale).build()
+        // Фон может медленно наезжать или «дышать» на басах. Остальное стоит на месте.
+        if (card.backgroundMoves) {
+            videoEffects += MatrixTransformation { timeUs ->
+                val scale = card.backgroundScale(timeUs)
+                Matrix().apply { setScale(scale, scale) }
             }
         }
 
-        // Полоса с полосками — своя для каждого кадра; увеличивается вместе с карточкой
-        // (от центра кадра, поэтому сдвигается и её место).
-        val stripCenter = card.stripTop + card.strip.height / 2f
-        val stripY = 1f - 2f * stripCenter / VideoCard.HEIGHT
-        val stripOverlay = object : BitmapOverlay() {
+        // Положение слоя: середина по горизонтали, [centerY] — в пикселях кадра.
+        fun at(centerY: Float): StaticOverlaySettings.Builder =
+            StaticOverlaySettings.Builder().setBackgroundFrameAnchor(0f, 1f - 2f * centerY / card.height)
+
+        val overlays = ArrayList<TextureOverlay>()
+
+        // Звёзды: слой в половину размера кадра, растянутый вдвое.
+        card.stars?.let { stars ->
+            val settings = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                    card.drawStars(presentationTimeUs)
+                    return stars
+                }
+
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
+            }
+        }
+
+        // Виньетка, свечение, обложка и подписи — один неподвижный слой размером с кадр.
+        val cardBitmap = withContext(Dispatchers.Default) { card.drawCard() }
+        overlays += BitmapOverlay.createStaticBitmapOverlay(cardBitmap)
+
+        // Пластинка крутится.
+        card.vinyl?.let { vinyl ->
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap = vinyl
+
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
+                    at(card.coverCenterY).setRotationDegrees(-card.vinylAngle(presentationTimeUs)).build()
+            }
+        }
+
+        // Полоса длительности — своя для каждого кадра.
+        val stripSettings = at(card.stripCenterY).build()
+        overlays += object : BitmapOverlay() {
             override fun getBitmap(presentationTimeUs: Long): Bitmap {
                 card.drawStrip(presentationTimeUs)
                 return card.strip
             }
 
-            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                val scale = card.cardScale(presentationTimeUs)
-                return StaticOverlaySettings.Builder()
-                    .setScale(scale, scale)
-                    .setBackgroundFrameAnchor(0f, (stripY * scale).coerceIn(-1f, 1f))
-                    .build()
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = stripSettings
+        }
+
+        // Зерно плёнки — поверх всего.
+        card.grain?.let { grain ->
+            val settings = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                    card.drawGrain(presentationTimeUs)
+                    return grain
+                }
+
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
             }
         }
+        videoEffects += OverlayEffect(overlays)
 
         val picture = MediaItem.Builder()
             .setUri(Uri.fromFile(background))
@@ -218,9 +266,7 @@ class VideoExporter(
             .build()
         val video = EditedMediaItem.Builder(picture)
             .setFrameRate(FPS)
-            .setEffects(
-                Effects(listOf(), listOf(backgroundPulse, OverlayEffect(listOf(cardOverlay, stripOverlay)))),
-            )
+            .setEffects(Effects(listOf(), videoEffects))
             .build()
         val sound = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio)))
             .setRemoveVideo(true)
@@ -270,6 +316,9 @@ class VideoExporter(
             }
         }
     }
+
+    /** Обложка в хорошем качестве (null — нет или не загрузилась). */
+    suspend fun artwork(url: String?): Bitmap? = withContext(Dispatchers.IO) { loadArtwork(url) }
 
     private fun loadArtwork(url: String?): Bitmap? {
         if (url.isNullOrBlank()) return null

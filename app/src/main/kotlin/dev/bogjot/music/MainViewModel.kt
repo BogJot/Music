@@ -165,9 +165,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val videoExport = graph.videoExporter.state
 
-    /** Сделать видео из песни (обложка, название, исполнитель, полоски громкости). */
+    /** Песня, для которой открыт экран настроек видео (null — экран закрыт). */
+    val videoEditor = MutableStateFlow<dev.bogjot.music.video.VideoSource?>(null)
+
+    /** Открыть настройки видео для песни. */
     fun exportVideo(source: dev.bogjot.music.video.VideoSource) {
-        if (!graph.videoExporter.start(source)) say("Подождите: уже делаю другое видео")
+        videoEditor.value = source
     }
 
     fun exportVideo(track: Track) {
@@ -190,6 +193,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 durationMs = s.durationMs.takeIf { it > 0 },
             ),
         )
+    }
+
+    /** Последние выбранные настройки видео. */
+    fun videoStyle(): dev.bogjot.music.video.VideoStyle = graph.videoStyles.load()
+
+    val videoStyles: dev.bogjot.music.video.VideoStyleStore get() = graph.videoStyles
+
+    suspend fun videoArtwork(url: String?): android.graphics.Bitmap? = graph.videoExporter.artwork(url)
+
+    /** Начать делать видео с выбранными настройками (и запомнить их). */
+    fun startVideo(source: dev.bogjot.music.video.VideoSource, style: dev.bogjot.music.video.VideoStyle) {
+        graph.videoStyles.save(style)
+        if (graph.videoExporter.start(source, style)) {
+            videoEditor.value = null
+        } else {
+            say("Подождите: уже делаю другое видео")
+        }
     }
 
     fun cancelVideo() = graph.videoExporter.cancel()
