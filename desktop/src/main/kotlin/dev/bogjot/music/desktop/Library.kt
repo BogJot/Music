@@ -142,6 +142,13 @@ class LibraryStore(private val file: File, private val scope: CoroutineScope) {
         d.copy(playlists = d.playlists.map { if (it.id == id) change(it) else it })
     }
 
+    /** Перенос с телефона (файл из «Сохранить для ПК»). */
+    fun importFromPhone(export: PhoneExport): ImportResult {
+        var result = ImportResult(0, 0)
+        update { d -> PhoneImport.merge(d, export).also { result = it.second }.first }
+        return result
+    }
+
     // ---------- История, поиск, настройки ----------
 
     fun addHistory(song: Song) = update { d ->

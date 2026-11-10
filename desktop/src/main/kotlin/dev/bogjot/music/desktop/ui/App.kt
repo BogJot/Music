@@ -131,6 +131,7 @@ private fun Sidebar(ui: DesktopUi) {
         val active = tasks.count { it.error == null }
         NavItem(ui, AppIcons.download, "Скачанные", Screen.Downloads, badge = if (active > 0) "↓$active" else null)
         NavItem(ui, AppIcons.history, "История", Screen.History)
+        ActionItem(AppIcons.phone, "Импорт с телефона") { ui.importFromPhone() }
 
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("ПЛЕЙЛИСТЫ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Palette.TextSecondary, modifier = Modifier.weight(1f))
@@ -141,6 +142,22 @@ private fun Sidebar(ui: DesktopUi) {
                 NavItem(ui, AppIcons.playlist, p.name, Screen.Playlist(p.id), badge = p.songs.size.toString())
             }
         }
+    }
+}
+
+@Composable
+private fun ActionItem(icon: ImageVector, title: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
+        Text(title, fontSize = 14.sp, color = Color(0xFFDDDDDD), maxLines = 1, modifier = Modifier.padding(start = 12.dp))
     }
 }
 

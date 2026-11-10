@@ -29,6 +29,7 @@ object AppIcons {
     val note: ImageVector by lazy { icon("note", 24.0f, "M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z") }
     val pause: ImageVector by lazy { icon("pause", 24.0f, "M6,19h4V5H6v14zM14,5v14h4V5h-4z") }
     val play: ImageVector by lazy { icon("play", 24.0f, "M8,5v14l11,-7z") }
+    val phone: ImageVector by lazy { icon("phone", 24.0f, "M17,1.01L7,1c-1.1,0 -2,0.9 -2,2v18c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2V3c0,-1.1 -0.9,-1.99 -2,-1.99zM17,19H7V5h10v14z") }
     val playlist: ImageVector by lazy { icon("playlist", 24.0f, "M15,6H3v2h12V6zM15,10H3v2h12v-2zM3,16h8v-2H3v2zM17,6v8.18c-0.31,-0.11 -0.65,-0.18 -1,-0.18 -1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3V8h3V6h-5z") }
     val playlistAdd: ImageVector by lazy { icon("playlist_add", 24.0f, "M14,10H2v2h12v-2zM14,6H2v2h12V6zM18,14v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2,16h8v-2H2v2z") }
     val prev: ImageVector by lazy { icon("prev", 24.0f, "M6,6h2v12H6zM9.5,12l8.5,6V6z") }

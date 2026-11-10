@@ -143,6 +143,22 @@ class DesktopUi(val graph: AppGraph) {
         }
     }
 
+    /** Выбрать файл с телефона и добавить его содержимое в библиотеку. */
+    fun importFromPhone() {
+        val dialog = java.awt.FileDialog(null as java.awt.Frame?, "Файл с телефона (music-library.json)", java.awt.FileDialog.LOAD)
+        dialog.file = "*.json"
+        dialog.isVisible = true
+        val name = dialog.file ?: return
+        val file = File(dialog.directory, name)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { dev.bogjot.music.desktop.PhoneImport.read(file) } }
+            result.onSuccess { export ->
+                val r = graph.library.importFromPhone(export)
+                toast("Перенесено: песен — ${r.songs}, плейлистов — ${r.playlists}")
+            }.onFailure { toast(it.message ?: "Не получилось прочитать файл") }
+        }
+    }
+
     fun openFolder(folder: File) {
         runCatching { Desktop.getDesktop().open(folder) }.onFailure { toast("Не удалось открыть папку: ${folder.path}") }
     }

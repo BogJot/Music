@@ -236,6 +236,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playlist(id: Long): Flow<Playlist?> = library.observePlaylist(id)
     fun playlistTracks(id: Long): Flow<List<Track>> = library.observePlaylistTracks(id)
 
+    /** Сохранить библиотеку в файл для ПК-версии. */
+    fun exportForPc(uri: android.net.Uri) = launchSafely {
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val summary = dev.bogjot.music.library.PcExport.build(library)
+            getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use {
+                it.write(summary.json.toByteArray())
+            }
+            summary
+        }
+        say("Сохранено: ${result.songs} песен, плейлистов — ${result.playlists}. Перекиньте файл на компьютер")
+    }
+
     private fun say(text: String) {
         _messages.tryEmit(text)
     }

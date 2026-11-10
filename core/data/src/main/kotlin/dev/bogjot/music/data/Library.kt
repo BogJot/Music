@@ -44,6 +44,8 @@ data class Track(
     val matchStatus: MatchStatus,
     val originService: String,
     val inLibrary: Boolean,
+    /** ID трека в исходном сервисе (videoId, id в Spotify). */
+    val originId: String = "",
     val lastPlayedAt: Long? = null,
     val addedAt: Long? = null,
     val playCount: Int = 0,
@@ -102,6 +104,9 @@ class LibraryRepository(private val db: MusicDatabase) {
     fun observeForgotten(limit: Int = 30): Flow<List<Track>> =
         tracks.observeForgotten(System.currentTimeMillis() - FORGOTTEN_AFTER_MS, limit)
             .map { list -> list.map { it.toModel() } }
+
+    /** Понравившиеся (оценка «нравится»). */
+    suspend fun likedTracks(): List<Track> = tracks.liked().map { it.toModel() }
 
     fun observePlaylists(): Flow<List<PlaylistSummary>> =
         playlists.observeSummaries().map { rows ->
@@ -331,6 +336,7 @@ class LibraryRepository(private val db: MusicDatabase) {
         matchStatus = runCatching { MatchStatus.valueOf(matchStatus) }.getOrDefault(MatchStatus.ORIGIN),
         originService = originService,
         inLibrary = inLibrary,
+        originId = originId,
         lastPlayedAt = lastPlayedAt,
         addedAt = addedAt,
         playCount = playCount,

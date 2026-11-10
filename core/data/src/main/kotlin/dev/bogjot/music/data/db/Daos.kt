@@ -35,6 +35,9 @@ interface TrackDao {
     )
     fun observeForgotten(before: Long, limit: Int): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE rating = 1 ORDER BY COALESCE(added_at, last_played_at, 0) DESC")
+    suspend fun liked(): List<TrackEntity>
+
     @Query("SELECT * FROM tracks WHERE download_state = 'DONE' ORDER BY title")
     fun observeDownloaded(): Flow<List<TrackEntity>>
 
