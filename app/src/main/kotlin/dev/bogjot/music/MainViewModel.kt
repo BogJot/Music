@@ -203,9 +203,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun videoArtwork(url: String?): android.graphics.Bitmap? = graph.videoExporter.artwork(url)
 
     /** Начать делать видео с выбранными настройками (и запомнить их). */
-    fun startVideo(source: dev.bogjot.music.video.VideoSource, style: dev.bogjot.music.video.VideoStyle) {
+    /** [cover] — своя обложка из Галереи вместо обложки песни (только для этого видео). */
+    fun startVideo(
+        source: dev.bogjot.music.video.VideoSource,
+        style: dev.bogjot.music.video.VideoStyle,
+        cover: android.graphics.Bitmap? = null,
+    ) {
         graph.videoStyles.save(style)
-        if (graph.videoExporter.start(source, style)) {
+        if (graph.videoExporter.start(source, style, cover)) {
             videoEditor.value = null
         } else {
             say("Подождите: уже делаю другое видео")

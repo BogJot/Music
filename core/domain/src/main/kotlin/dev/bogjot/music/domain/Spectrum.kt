@@ -222,11 +222,7 @@ class SpectrumAnalyzer(
     }
 
     /** Какая частотная полоса рисуется в полоске [bar]. */
-    private fun bandOf(bar: Int): Int {
-        if (!mirrored) return bar
-        val half = bars / 2
-        return if (bar < half) half - 1 - bar else (bar - half).coerceAtMost(bands - 1)
-    }
+    private fun bandOf(bar: Int): Int = bandOf(bar, bars, mirrored)
 
     private fun percentile(values: FloatArray, share: Float): Float {
         val sorted = values.copyOf()
@@ -234,31 +230,51 @@ class SpectrumAnalyzer(
         return sorted[((sorted.size - 1) * share).toInt()]
     }
 
-    private companion object {
-        const val MIN_HZ = 40.0
-        const val MAX_HZ = 12_000.0
-        const val RANGE_DB = 30f
-        const val MIN_RANGE_DB = 9f
-        /** Ниже этого — тишина: тихая запись не растягивается на всю высоту. */
-        const val SILENCE_DB = -90f
-        const val BAND_BOOST_DB = 14f
-        /** Больше 1 — тихое ниже, громкое выше: полоски «прыгают», а не стоят стеной. */
-        const val CONTRAST = 1.4f
-        const val BAR_ATTACK_MS = 18f
-        const val BAR_RELEASE_MS = 110f
-        /** Какая часть высоты полоски зависит от баса и на сколько удар её подбрасывает. */
-        const val KICK_SHARE = 0.45f
-        const val KICK_LIFT = 0.45f
+    companion object {
+        /**
+         * Средняя частота (Гц) каждой из [bars] полосок — в том порядке, в котором их рисовать
+         * (как у анализатора с теми же [bars] и [mirrored] для обычной записи 44,1–48 кГц).
+         */
+        fun barFrequencies(bars: Int, mirrored: Boolean): FloatArray {
+            val bands = if (mirrored) (bars + 1) / 2 else bars
+            return FloatArray(bars) { i ->
+                val b = bandOf(i, bars, mirrored)
+                (MIN_HZ * (MAX_HZ / MIN_HZ).pow((b + 0.5) / bands)).toFloat()
+            }
+        }
 
-        const val BASS_MIN_HZ = 40f
-        const val BASS_MAX_HZ = 150f
-        const val BASS_RANGE_DB = 24f
-        const val BASS_SILENCE_DB = -60f
-        const val BASS_HISTORY_MS = 350f
-        const val BASS_PUNCH = 2.5f
-        const val BASS_SUSTAIN = 0.3f
-        const val BASS_ATTACK_MS = 35f
-        const val BASS_RELEASE_MS = 240f
+        /** Частотная полоса полоски [bar]: в зеркальном режиме басы в середине, высокие по краям. */
+        fun bandOf(bar: Int, bars: Int, mirrored: Boolean): Int {
+            if (!mirrored) return bar
+            val bands = (bars + 1) / 2
+            val half = bars / 2
+            return if (bar < half) half - 1 - bar else (bar - half).coerceAtMost(bands - 1)
+        }
+
+        private const val MIN_HZ = 40.0
+        private const val MAX_HZ = 12_000.0
+        private const val RANGE_DB = 30f
+        private const val MIN_RANGE_DB = 9f
+        /** Ниже этого — тишина: тихая запись не растягивается на всю высоту. */
+        private const val SILENCE_DB = -90f
+        private const val BAND_BOOST_DB = 14f
+        /** Больше 1 — тихое ниже, громкое выше: полоски «прыгают», а не стоят стеной. */
+        private const val CONTRAST = 1.4f
+        private const val BAR_ATTACK_MS = 18f
+        private const val BAR_RELEASE_MS = 110f
+        /** Какая часть высоты полоски зависит от баса и на сколько удар её подбрасывает. */
+        private const val KICK_SHARE = 0.45f
+        private const val KICK_LIFT = 0.45f
+
+        private const val BASS_MIN_HZ = 40f
+        private const val BASS_MAX_HZ = 150f
+        private const val BASS_RANGE_DB = 24f
+        private const val BASS_SILENCE_DB = -60f
+        private const val BASS_HISTORY_MS = 350f
+        private const val BASS_PUNCH = 2.5f
+        private const val BASS_SUSTAIN = 0.3f
+        private const val BASS_ATTACK_MS = 35f
+        private const val BASS_RELEASE_MS = 240f
     }
 }
 

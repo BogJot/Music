@@ -5,7 +5,6 @@ package dev.bogjot.music.video
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Environment
@@ -30,7 +29,6 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import dev.bogjot.music.data.LibraryRepository
 import dev.bogjot.music.library.Downloads
-import dev.bogjot.music.sources.api.ArtworkUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +43,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -89,15 +86,19 @@ class VideoExporter(
 
     private var job: Job? = null
     private val workDir get() = File(context.cacheDir, "video")
+    private val artworks = ArtworkLoader(client)
 
-    /** Начать делать видео (если уже делается другое — не начинаем). Возвращает false, если занято. */
-    fun start(source: VideoSource, style: VideoStyle): Boolean {
+    /**
+     * Начать делать видео (если уже делается другое — не начинаем). Возвращает false, если занято.
+     * [cover] — своя обложка вместо обложки песни.
+     */
+    fun start(source: VideoSource, style: VideoStyle, cover: Bitmap? = null): Boolean {
         if (job?.isActive == true) return false
         val name = "${source.artist} — ${source.title}"
         _state.value = State.Working(name, "Готовлюсь…", 0f)
         job = scope.launch {
             try {
-                val uri = export(source, style) { stage, fraction -> _state.value = State.Working(name, stage, fraction) }
+                val uri = export(source, style, cover) { stage, fraction -> _state.value = State.Working(name, stage, fraction) }
                 _state.value = State.Done(name, uri)
             } catch (e: CancellationException) {
                 _state.value = null
@@ -121,7 +122,7 @@ class VideoExporter(
         if (job?.isActive != true) _state.value = null
     }
 
-    private suspend fun export(source: VideoSource, style: VideoStyle, report: (String, Float) -> Unit): Uri {
+    private suspend fun export(source: VideoSource, style: VideoStyle, cover: Bitmap?, report: (String, Float) -> Unit): Uri {
         val dir = workDir.apply { deleteRecursively(); mkdirs() }
 
         // 1. Звук: скачанный файл или временная загрузка.
@@ -145,7 +146,7 @@ class VideoExporter(
             }
         }
         if (analysis.durationMs <= 0 || analysis.frames.isEmpty()) throw IOException("в файле нет звука")
-        val artwork = artwork(source.artworkUrl)
+        val artwork = cover ?: artwork(source.artworkUrl)
         val custom = if (style.background == BackgroundKind.CUSTOM) {
             withContext(Dispatchers.IO) { styles.loadCustomBackground() }
         } else {
@@ -207,13 +208,13 @@ class VideoExporter(
 
         val overlays = ArrayList<TextureOverlay>()
 
-        // Звёзды: слой в половину размера кадра, растянутый вдвое.
-        card.stars?.let { stars ->
+        // Частицы: слой в половину размера кадра, растянутый вдвое.
+        card.particles?.let { particles ->
             val settings = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
             overlays += object : BitmapOverlay() {
                 override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                    card.drawStars(presentationTimeUs)
-                    return stars
+                    card.drawParticles(presentationTimeUs)
+                    return particles
                 }
 
                 override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
@@ -317,19 +318,8 @@ class VideoExporter(
         }
     }
 
-    /** Обложка в хорошем качестве (null — нет или не загрузилась). */
-    suspend fun artwork(url: String?): Bitmap? = withContext(Dispatchers.IO) { loadArtwork(url) }
-
-    private fun loadArtwork(url: String?): Bitmap? {
-        if (url.isNullOrBlank()) return null
-        return runCatching {
-            client.newCall(Request.Builder().url(ArtworkUrl.sized(url, ArtworkUrl.LARGE) ?: url).build()).execute().use { r ->
-                if (!r.isSuccessful) return null
-                val bytes = r.body?.bytes() ?: return null
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }
-        }.getOrNull()
-    }
+    /** Обложка в самом лучшем качестве, какое есть (null — нет или не загрузилась). */
+    suspend fun artwork(url: String?): Bitmap? = withContext(Dispatchers.IO) { artworks.load(url) }
 
     private fun saveToGallery(file: File, name: String): Uri {
         val resolver = context.contentResolver

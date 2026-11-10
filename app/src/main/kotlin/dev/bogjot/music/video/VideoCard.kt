@@ -18,6 +18,10 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import dev.bogjot.music.domain.BandGains
+import dev.bogjot.music.domain.ImageMath
+import dev.bogjot.music.domain.ParticleField
+import dev.bogjot.music.domain.ParticleKind
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.floor
@@ -38,9 +42,9 @@ import kotlin.random.Random
  *     1:23 3:45   сыгранная часть — яркая, остальное — полупрозрачное
  *
  * Внешний вид задаёт [VideoStyle]. Кадр собирается из слоёв (снизу вверх):
- * [drawBackground] — фон, [stars] — звёзды, [drawCard] — виньетка, свечение, обложка и подписи,
+ * [drawBackground] — фон, [particles] — частицы, [drawCard] — виньетка, свечение, обложка и подписи,
  * [vinyl] — крутящаяся пластинка, [strip] — полоса длительности, [grain] — зерно плёнки.
- * Неподвижные слои рисуются один раз, остальные — для каждого кадра.
+ * Неподвижные слои рисуются один раз, остальные — для каждого кадра ([drawFrame] — всё вместе).
  *
  * Движется всё плавно: фон может медленно наезжать или «дышать» на басах, но карточка с
  * обложкой и полосками стоит на месте — без тряски и вспышек.
@@ -55,6 +59,8 @@ class VideoCard(
     private val frames: List<FloatArray>,
     bass: FloatArray,
     private val fps: Int,
+    /** Для превью: разбор звука короткий и повторяется по кругу. */
+    private val loop: Boolean = false,
 ) {
     val width = style.format.width
     val height = style.format.height
@@ -132,10 +138,23 @@ class VideoCard(
     /** Середина обложки по вертикали (для слоя с пластинкой). */
     val coverCenterY: Float get() = coverRect.centerY()
 
-    // ---------- Движение фона ----------
+    // ---------- Бас и движение фона ----------
 
-    /** Сила баса, ещё сильнее сглаженная: фон «дышит», а не дёргается. */
-    private val breath: FloatArray = if (style.has(VideoEffect.BREATH)) slow(bass) else FloatArray(0)
+    private val particleSettings = style.particles
+    private val hasParticles = particleSettings.kind != ParticleKind.NONE
+
+    /** Сила баса, ещё сильнее сглаженная: фон «дышит», а частицы ускоряются плавно, без рывков. */
+    private val slowBass: FloatArray =
+        if (style.has(VideoEffect.BREATH) || (hasParticles && particleSettings.followBass)) slow(bass) else FloatArray(0)
+
+    /** Сколько «лишнего» времени частицы набрали от баса к началу каждого кадра (секунды). */
+    private val boostPrefix: FloatArray = if (hasParticles && particleSettings.followBass) {
+        FloatArray(slowBass.size + 1).also { p ->
+            for (i in slowBass.indices) p[i + 1] = p[i] + slowBass[i] * PARTICLE_BOOST / fps
+        }
+    } else {
+        FloatArray(0)
+    }
 
     /** Двигается ли фон вообще (если нет — эффект масштаба не нужен). */
     val backgroundMoves: Boolean = style.has(VideoEffect.DRIFT) || style.has(VideoEffect.BREATH)
@@ -147,7 +166,7 @@ class VideoCard(
             val progress = (timeUs / 1000f / durationMs).coerceIn(0f, 1f)
             scale += DRIFT_ZOOM * progress
         }
-        if (breath.isNotEmpty()) scale += BREATH_ZOOM * valueAt(breath, timeUs)
+        if (style.has(VideoEffect.BREATH)) scale += BREATH_ZOOM * valueAt(slowBass, timeUs)
         return scale
     }
 
@@ -156,37 +175,62 @@ class VideoCard(
     fun drawBackground(): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val full = Rect(0, 0, width, height)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         if (style.has(VideoEffect.BLACK_WHITE)) {
             paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
         }
         when (style.background) {
-            BackgroundKind.BLURRED -> if (artwork != null) {
-                canvas.drawBitmap(blurred(artwork), null, full, paint)
-                canvas.drawColor(0x99000000.toInt())
-            } else {
-                drawGradient(canvas, paint)
-            }
-            BackgroundKind.COVER -> if (artwork != null) {
-                canvas.drawBitmap(artwork, cropToFrame(artwork), full, paint)
-                canvas.drawColor(0x8C000000.toInt())
-            } else {
-                drawGradient(canvas, paint)
-            }
+            BackgroundKind.COVER ->
+                if (artwork != null) drawPicture(canvas, artwork, frameCrop(artwork, squareFirst = true), paint) else drawGradient(canvas, paint)
             BackgroundKind.GRADIENT -> drawGradient(canvas, paint)
             BackgroundKind.BLACK -> canvas.drawColor(BLACK)
             BackgroundKind.CUSTOM -> {
                 val image = customBackground ?: artwork
                 if (image != null) {
-                    canvas.drawBitmap(image, cropToFrame(image), full, paint)
-                    canvas.drawColor(0x66000000)
+                    drawPicture(canvas, image, frameCrop(image, squareFirst = image === artwork), paint)
                 } else {
                     drawGradient(canvas, paint)
                 }
             }
         }
         return bitmap
+    }
+
+    /** Картинка на весь кадр: размытая и затемнённая настолько, насколько выбрано. */
+    private fun drawPicture(canvas: Canvas, image: Bitmap, crop: Rect, paint: Paint) {
+        val picture = backgroundPicture(image, crop)
+        canvas.drawBitmap(picture, null, Rect(0, 0, width, height), paint)
+        if (picture !== image) picture.recycle()
+        val dim = (style.dim.coerceIn(0f, 1f) * MAX_DIM * 255).roundToInt()
+        canvas.drawColor(Color.argb(dim, 0, 0, 0))
+    }
+
+    /**
+     * Часть картинки [crop] размером с кадр. Размытие — как по Гауссу: картинка уменьшается
+     * (сильное размытие маленькой картинки — то же, что слабое большой, но в разы быстрее),
+     * размывается и плавно растягивается обратно.
+     */
+    private fun backgroundPicture(image: Bitmap, crop: Rect): Bitmap {
+        val amount = style.blur.coerceIn(0f, 1f)
+        val sigma = amount * amount * MAX_BLUR * max(width, height)
+        if (sigma < 0.5f) return resize(image, crop, width, height)
+        val factor = max(1f, sigma / WORK_SIGMA)
+        val w = max(8, (width / factor).roundToInt())
+        val h = max(8, (height / factor).roundToInt())
+        val small = resize(image, crop, w, h)
+        val pixels = IntArray(w * h)
+        small.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (small !== image) small.recycle()
+        ImageMath.boxBlur(pixels, w, h, ImageMath.boxRadius(sigma / factor))
+        var current = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        while (current.width * 2 < width && current.height * 2 < height) {
+            val next = Bitmap.createScaledBitmap(current, current.width * 2, current.height * 2, true)
+            if (next !== current) current.recycle()
+            current = next
+        }
+        val result = Bitmap.createScaledBitmap(current, width, height, true)
+        if (result !== current) current.recycle()
+        return result
     }
 
     /** Тёмный фон с мягкими пятнами цветов обложки. */
@@ -271,9 +315,14 @@ class VideoCard(
         return bitmap
     }
 
+    /** Обложка, заранее уменьшенная ровно до нужного размера (в несколько шагов — так она чёткая). */
+    private val scaledArtwork = HashMap<Int, Bitmap>()
+
     private fun drawArtwork(canvas: Canvas, rect: RectF) {
         if (artwork != null) {
-            canvas.drawBitmap(artwork, centerCrop(artwork), rect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            val side = max(1, rect.width().roundToInt())
+            val art = scaledArtwork.getOrPut(side) { resize(artwork, centerCrop(artwork), side, side) }
+            canvas.drawBitmap(art, null, rect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
         } else {
             canvas.drawRect(rect, Paint().apply { color = 0xFF2A2A30.toInt() })
             val note = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -346,6 +395,10 @@ class VideoCard(
         null
     }
 
+    /** Сила каждой полоски (бас сильнее, голос слабее и т.п.); null — все как есть. */
+    private val barGains: FloatArray? =
+        if (style.gains == BandGains()) null else style.gains.forBars(frames.firstOrNull()?.size ?: DEFAULT_BARS, mirrored = true)
+
     private fun setBarPaint(played: Boolean) {
         val alpha = if (played) 255 else 89
         when (style.barsColor) {
@@ -369,7 +422,11 @@ class VideoCard(
         val frame = frameAt(timeUs)
         if (frame == drawnStripFrame) return
         drawnStripFrame = frame
-        val levels = frames.getOrNull(frame.coerceIn(0, max(0, frames.size - 1)))
+        val levels = when {
+            frames.isEmpty() -> null
+            loop -> frames[frame % frames.size]
+            else -> frames[frame.coerceIn(0, frames.size - 1)]
+        }
         val canvas = stripCanvas
         strip.eraseColor(Color.TRANSPARENT)
 
@@ -405,10 +462,14 @@ class VideoCard(
     }
 
     private fun drawLevels(canvas: Canvas, levels: FloatArray?, phase: Float) {
-        val count = levels?.size ?: 48
+        val count = levels?.size ?: DEFAULT_BARS
         val step = contentWidth.toFloat() / count
         val center = barsHeight / 2f
-        fun level(i: Int) = levels?.getOrNull(i) ?: 0f
+        fun level(i: Int): Float {
+            val raw = levels?.getOrNull(i) ?: return 0f
+            val gain = barGains?.getOrNull(i) ?: return raw
+            return BandGains.apply(raw, gain)
+        }
         fun x(i: Int) = STRIP_PAD + i * step
 
         barPaint.style = Paint.Style.FILL
@@ -480,44 +541,116 @@ class VideoCard(
         canvas.drawCircle(playedX, center, 14f, barPaint)
     }
 
-    // ---------- Звёзды и плёнка (слои в половину размера, растягиваются на кадр) ----------
+    // ---------- Частицы и плёнка (слои в половину размера, растягиваются на кадр) ----------
 
     private val fxWidth = width / 2
     private val fxHeight = height / 2
 
-    /** Звёзды, которые медленно плывут вверх и мерцают. */
-    val stars: Bitmap? = if (style.has(VideoEffect.STARS)) Bitmap.createBitmap(fxWidth, fxHeight, Bitmap.Config.ARGB_8888) else null
-    private val starData = Random(7).let { rnd ->
-        FloatArray(STAR_COUNT * 6) { k ->
-            when (k % 6) {
-                0 -> rnd.nextFloat() * fxWidth // x
-                1 -> rnd.nextFloat() * fxHeight // y
-                2 -> 3f + rnd.nextFloat() * 10f // скорость, точек/с
-                3 -> 0.6f + rnd.nextFloat() * rnd.nextFloat() * 1.8f // размер
-                4 -> rnd.nextFloat() * 2f * PI.toFloat() // фаза
-                else -> 0.4f + rnd.nextFloat() * 1.2f // скорость мерцания
+    /** Частицы (звёзды, снег, пузыри…) — за обложкой, поверх фона. */
+    val particles: Bitmap? = if (hasParticles) Bitmap.createBitmap(fxWidth, fxHeight, Bitmap.Config.ARGB_8888) else null
+    private val particleCanvas: Canvas? = particles?.let { Canvas(it) }
+    private val field: ParticleField? = if (hasParticles) {
+        ParticleField(
+            kind = particleSettings.kind,
+            width = fxWidth.toFloat(),
+            height = fxHeight.toFloat(),
+            count = particleSettings.count,
+            size = particleSettings.sizeScale,
+            speed = particleSettings.speedScale,
+        )
+    } else {
+        null
+    }
+    private val particleColors: IntArray = field?.let { f -> IntArray(f.count) { particleColor(f.tone[it]) } } ?: IntArray(0)
+    private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var drawnParticlesStep = -1L
+
+    /** Сердечко размером примерно 2×2 с серединой в (0, 0). */
+    private val heart = Path().apply {
+        moveTo(0f, 0.95f)
+        cubicTo(-1.7f, -0.15f, -0.95f, -1.55f, 0f, -0.55f)
+        cubicTo(0.95f, -1.55f, 1.7f, -0.15f, 0f, 0.95f)
+        close()
+    }
+
+    fun drawParticles(timeUs: Long) {
+        val canvas = particleCanvas ?: return
+        val f = field ?: return
+        val step = timeUs * PARTICLE_FPS / 1_000_000
+        if (step == drawnParticlesStep) return
+        drawnParticlesStep = step
+        particles?.eraseColor(Color.TRANSPARENT)
+        val follow = particleSettings.followBass
+        f.update(
+            timeSec = timeUs / 1_000_000f,
+            extraSec = if (follow) boostAt(timeUs) else 0f,
+            pulse = if (follow) valueAt(slowBass, timeUs) else 0f,
+        )
+        for (i in 0 until f.count) {
+            val a = f.alpha[i]
+            val r = f.radius[i]
+            val x = f.x[i]
+            val y = f.y[i]
+            if (a < 0.01f || y < -4 * r || y > fxHeight + 4 * r) continue
+            particlePaint.color = particleColors[i]
+            when (f.kind) {
+                ParticleKind.NONE -> Unit
+                ParticleKind.STARS -> dot(canvas, x, y, r, a)
+                ParticleKind.SNOW -> {
+                    dot(canvas, x, y, r * 2.2f, a * 0.22f)
+                    dot(canvas, x, y, r, a)
+                }
+                ParticleKind.BUBBLES -> {
+                    particlePaint.style = Paint.Style.STROKE
+                    particlePaint.strokeWidth = max(1f, r * 0.16f)
+                    dot(canvas, x, y, r, a)
+                    particlePaint.style = Paint.Style.FILL
+                    dot(canvas, x - r * 0.35f, y - r * 0.35f, r * 0.18f, min(1f, a * 1.3f))
+                }
+                ParticleKind.SPARKS -> {
+                    dot(canvas, x, y, r * 3f, a * 0.18f)
+                    dot(canvas, x, y, r, a)
+                }
+                ParticleKind.HEARTS -> {
+                    particlePaint.alpha = (a * 255).roundToInt().coerceIn(0, 255)
+                    canvas.save()
+                    canvas.translate(x, y)
+                    canvas.rotate(f.angle[i])
+                    canvas.scale(r, r)
+                    canvas.drawPath(heart, particlePaint)
+                    canvas.restore()
+                }
+                ParticleKind.FIREFLIES -> {
+                    dot(canvas, x, y, r * 4f, a * 0.12f)
+                    dot(canvas, x, y, r * 2f, a * 0.28f)
+                    dot(canvas, x, y, r, a)
+                }
             }
         }
     }
-    private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private var drawnStarsFrame = -1
 
-    fun drawStars(timeUs: Long) {
-        val bitmap = stars ?: return
-        val frame = frameAt(timeUs)
-        if (frame == drawnStarsFrame) return
-        drawnStarsFrame = frame
-        bitmap.eraseColor(Color.TRANSPARENT)
-        val canvas = Canvas(bitmap)
-        val t = timeUs / 1_000_000f
-        for (s in 0 until STAR_COUNT) {
-            val o = s * 6
-            val y = ((starData[o + 1] - t * starData[o + 2]) % fxHeight + fxHeight) % fxHeight
-            val x = starData[o] + sin(t * 0.25f + starData[o + 4]) * 6f
-            val twinkle = 0.5f + 0.5f * sin(t * starData[o + 5] + starData[o + 4])
-            starPaint.alpha = ((0.2f + 0.55f * twinkle) * 255).toInt()
-            canvas.drawCircle(x, y, starData[o + 3], starPaint)
-        }
+    private fun dot(canvas: Canvas, x: Float, y: Float, r: Float, a: Float) {
+        particlePaint.alpha = (a * 255).roundToInt().coerceIn(0, 255)
+        canvas.drawCircle(x, y, r, particlePaint)
+    }
+
+    private fun particleColor(tone: Float): Int = when (particleSettings.color) {
+        ParticleColor.WHITE -> Color.WHITE
+        ParticleColor.COVER -> if (tone < 0.5f) accent else secondary
+        ParticleColor.GOLD -> blend(0xFFFFC966.toInt(), 0xFFFFF0C8.toInt(), tone)
+        ParticleColor.RAINBOW -> Color.HSVToColor(floatArrayOf(tone * 360f, 0.55f, 1f))
+    }
+
+    /** «Лишнее время» частиц от баса к моменту [timeUs] (секунды). */
+    private fun boostAt(timeUs: Long): Float {
+        val n = boostPrefix.size - 1
+        if (n <= 0) return 0f
+        val position = timeUs * fps / 1_000_000f
+        val laps = if (loop) floor(position / n) else 0f
+        val inLap = if (loop) position - laps * n else position.coerceIn(0f, n.toFloat())
+        val i = inLap.toInt().coerceIn(0, n - 1)
+        val value = boostPrefix[i] + (boostPrefix[i + 1] - boostPrefix[i]) * (inLap - i)
+        return laps * boostPrefix[n] + value
     }
 
     /** Зерно старой плёнки (меняется 30 раз в секунду). */
@@ -544,38 +677,38 @@ class VideoCard(
         }
     }
 
-    // ---------- Превью ----------
+    // ---------- Кадр целиком (для превью в настройках) ----------
 
-    /** Один кадр целиком (для превью в настройках). */
-    fun drawPreview(timeUs: Long): Bitmap {
-        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val filter = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-        val full = Rect(0, 0, width, height)
+    private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val fullRect = Rect(0, 0, width, height)
 
+    /**
+     * Нарисовать кадр [timeUs] на [canvas] размером с кадр. [background] и [card] — готовые
+     * неподвижные слои ([drawBackground] и [drawCard]); остальное рисуется здесь.
+     */
+    fun drawFrame(canvas: Canvas, timeUs: Long, background: Bitmap, card: Bitmap) {
         val scale = backgroundScale(timeUs)
         canvas.save()
         canvas.scale(scale, scale, width / 2f, height / 2f)
-        canvas.drawBitmap(drawBackground(), 0f, 0f, filter)
+        canvas.drawBitmap(background, null, fullRect, layerPaint)
         canvas.restore()
-        stars?.let {
-            drawStars(timeUs)
-            canvas.drawBitmap(it, null, full, filter)
+        particles?.let {
+            drawParticles(timeUs)
+            canvas.drawBitmap(it, null, fullRect, layerPaint)
         }
-        canvas.drawBitmap(drawCard(), 0f, 0f, null)
+        canvas.drawBitmap(card, null, fullRect, layerPaint)
         vinyl?.let {
             canvas.save()
             canvas.rotate(vinylAngle(timeUs), width / 2f, coverCenterY)
-            canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, filter)
+            canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
             canvas.restore()
         }
         drawStrip(timeUs)
-        canvas.drawBitmap(strip, (width - strip.width) / 2f, stripTop.toFloat(), null)
+        canvas.drawBitmap(strip, (width - strip.width) / 2f, stripTop.toFloat(), layerPaint)
         grain?.let {
             drawGrain(timeUs)
-            canvas.drawBitmap(it, null, full, filter)
+            canvas.drawBitmap(it, null, fullRect, layerPaint)
         }
-        return out
     }
 
     // ---------- Вспомогательное ----------
@@ -585,9 +718,11 @@ class VideoCard(
     /** Значение массива по кадрам в момент [timeUs] (между кадрами — плавно, со сглаженными краями). */
     private fun valueAt(values: FloatArray, timeUs: Long): Float {
         if (values.isEmpty()) return 0f
-        val position = (timeUs * fps / 1_000_000f).coerceIn(0f, values.size - 1f)
-        val i = position.toInt()
-        val next = min(i + 1, values.size - 1)
+        val n = values.size
+        var position = timeUs * fps / 1_000_000f
+        position = if (loop) position % n else position.coerceIn(0f, n - 1f)
+        val i = position.toInt().coerceIn(0, n - 1)
+        val next = if (loop) (i + 1) % n else min(i + 1, n - 1)
         val value = (values[i] + (values[next] - values[i]) * (position - i)).coerceIn(0f, 1f)
         return value * value * (3f - 2f * value)
     }
@@ -620,40 +755,36 @@ class VideoCard(
         return Rect(x, y, x + side, y + side)
     }
 
-    /** Середина картинки с пропорциями кадра. */
-    private fun cropToFrame(bitmap: Bitmap): Rect {
+    /** Часть картинки с пропорциями кадра (из середины; [squareFirst] — сначала квадрат, как у обложки). */
+    private fun frameCrop(image: Bitmap, squareFirst: Boolean): Rect {
+        val base = if (squareFirst) centerCrop(image) else Rect(0, 0, image.width, image.height)
         val frameRatio = width.toFloat() / height
-        val ratio = bitmap.width.toFloat() / bitmap.height
+        val ratio = base.width().toFloat() / base.height()
         return if (ratio > frameRatio) {
-            val w = (bitmap.height * frameRatio).toInt()
-            val x = (bitmap.width - w) / 2
-            Rect(x, 0, x + w, bitmap.height)
+            val w = (base.height() * frameRatio).roundToInt().coerceIn(1, base.width())
+            val x = base.left + (base.width() - w) / 2
+            Rect(x, base.top, x + w, base.bottom)
         } else {
-            val h = (bitmap.width / frameRatio).toInt()
-            val y = (bitmap.height - h) / 2
-            Rect(0, y, bitmap.width, y + h)
+            val h = (base.width() / frameRatio).roundToInt().coerceIn(1, base.height())
+            val y = base.top + (base.height() - h) / 2
+            Rect(base.left, y, base.right, y + h)
         }
     }
 
-    /** Размытая картинка на весь кадр: уменьшаем до крошечной и в несколько шагов растягиваем обратно. */
-    private fun blurred(bitmap: Bitmap): Bitmap {
-        val source = cropToFrame(centerCropped(bitmap))
-        val big = max(width, height).toFloat()
-        val tinyW = max(4, (TINY * width / big).roundToInt())
-        val tinyH = max(4, (TINY * height / big).roundToInt())
-        var current = Bitmap.createBitmap(tinyW, tinyH, Bitmap.Config.ARGB_8888)
-        Canvas(current).drawBitmap(centerCropped(bitmap), source, Rect(0, 0, tinyW, tinyH), Paint(Paint.FILTER_BITMAP_FLAG))
-        for (factor in intArrayOf(2, 5, 15)) {
-            current = Bitmap.createScaledBitmap(current, tinyW * factor, tinyH * factor, true)
+    /**
+     * Часть [rect] картинки размером [w]×[h]. Сильно уменьшаем по шагам вдвое: за один раз
+     * картинка вышла бы «рваной» и мутной.
+     */
+    private fun resize(source: Bitmap, rect: Rect, w: Int, h: Int): Bitmap {
+        var current = Bitmap.createBitmap(source, rect.left, rect.top, rect.width(), rect.height())
+        while (current.width >= w * 2 && current.height >= h * 2) {
+            val next = Bitmap.createScaledBitmap(current, current.width / 2, current.height / 2, true)
+            if (current !== source && current !== next) current.recycle()
+            current = next
         }
-        return current
-    }
-
-    private var squareArtwork: Bitmap? = null
-
-    private fun centerCropped(bitmap: Bitmap): Bitmap = squareArtwork ?: run {
-        val r = centerCrop(bitmap)
-        Bitmap.createBitmap(bitmap, r.left, r.top, r.width(), r.height()).also { squareArtwork = it }
+        val result = Bitmap.createScaledBitmap(current, w, h, true)
+        if (current !== source && current !== result) current.recycle()
+        return result
     }
 
     companion object {
@@ -681,10 +812,19 @@ class VideoCard(
         private const val BREATH_ZOOM = 0.03f
         private const val VINYL_TURN_SECONDS = 8f
 
-        private const val STAR_COUNT = 90
         private const val GRAIN_POINTS = 2200
         private const val GRAIN_FPS = 30
-        private const val TINY = 48f
+        private const val PARTICLE_FPS = 60
+        /** На полном басе частицы летят в 2,5 раза быстрее (плавно разгоняются и тормозят). */
+        private const val PARTICLE_BOOST = 1.5f
+        private const val DEFAULT_BARS = 48
+
+        /** Самое сильное размытие фона (сигма) — доля длинной стороны кадра. */
+        private const val MAX_BLUR = 0.05f
+        /** Размываем уменьшенную картинку с такой сигмой (в её точках). */
+        private const val WORK_SIGMA = 4f
+        /** Затемнение фона на «100 %» — почти чёрный, но картинка ещё угадывается. */
+        private const val MAX_DIM = 0.9f
 
         fun formatTime(ms: Long): String {
             val total = (ms / 1000).coerceAtLeast(0)
@@ -722,6 +862,11 @@ class VideoCard(
             if (hsv[1] < 0.1f) return color
             hsv[0] = (hsv[0] + degrees + 360f) % 360f
             return Color.HSVToColor(hsv)
+        }
+
+        private fun blend(from: Int, to: Int, t: Float): Int {
+            fun mix(shift: Int) = (((from shr shift) and 0xFF) + (((to shr shift) and 0xFF) - ((from shr shift) and 0xFF)) * t).roundToInt()
+            return Color.argb(255, mix(16), mix(8), mix(0))
         }
 
         private fun darken(color: Int, factor: Float): Int {
