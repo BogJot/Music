@@ -146,6 +146,9 @@ data class VideoStyle(
     val cover: CoverShape = CoverShape.ROUNDED,
     /** Полоски кольцом вокруг обложки (только для круглой обложки и пластинки). */
     val barsAroundCover: Boolean = false,
+    /** Плавное появление и затухание в начале и в конце видео (секунды; 0 — нет). */
+    val fadeIn: Float = 0f,
+    val fadeOut: Float = 0f,
     /** Насколько далеко полоски кольца выходят из круга: 0,5 — как раньше, 1 — в 4 раза дальше. */
     val barsStrength: Float = 0.5f,
     /** Как быстро полоски реагируют: 1 — сразу (как раньше), меньше — плавнее и медленнее. */
@@ -216,6 +219,8 @@ class VideoStyleStore(private val context: Context) {
             barsColor = enumOr(prefs.getString("bars_color", null), d.barsColor),
             cover = enumOr(prefs.getString("cover", null), d.cover),
             barsAroundCover = prefs.getBoolean("bars_ring", d.barsAroundCover),
+            fadeIn = prefs.float("fade_in", d.fadeIn),
+            fadeOut = prefs.float("fade_out", d.fadeOut),
             barsStrength = prefs.float("bars_strength", d.barsStrength),
             barsSpeed = prefs.float("bars_speed", d.barsSpeed),
             rays = prefs.getBoolean("rays", d.rays),
@@ -268,6 +273,8 @@ class VideoStyleStore(private val context: Context) {
             .putString("gradient_direction", style.gradientDirection.name)
             .putFloat("drawing_blur", style.drawingBlur)
             .putBoolean("bars_ring", style.barsAroundCover)
+            .putFloat("fade_in", style.fadeIn)
+            .putFloat("fade_out", style.fadeOut)
             .putFloat("bars_strength", style.barsStrength)
             .putFloat("bars_speed", style.barsSpeed)
             .putBoolean("rays", style.rays)
@@ -330,3 +337,6 @@ class VideoStyleStore(private val context: Context) {
         const val MAX_SIDE = 2048
     }
 }
+
+/** Какой кусок песни взять в видео (миллисекунды от начала песни). */
+data class VideoTrim(val startMs: Long = 0, val endMs: Long? = null)

@@ -97,13 +97,13 @@ class VideoExporter(
      * Начать делать видео (если уже делается другое — не начинаем). Возвращает false, если занято.
      * [cover] — своя обложка вместо обложки песни.
      */
-    fun start(source: VideoSource, style: VideoStyle, cover: Bitmap? = null): Boolean {
+    fun start(source: VideoSource, style: VideoStyle, cover: Bitmap? = null, trim: VideoTrim = VideoTrim()): Boolean {
         if (job?.isActive == true) return false
         val name = "${source.artist} — ${source.title}"
         _state.value = State.Working(name, "Готовлюсь…", 0f)
         job = scope.launch {
             try {
-                val (uri, size) = export(source, style, cover) { stage, fraction ->
+                val (uri, size) = export(source, style, cover, trim) { stage, fraction ->
                     _state.value = State.Working(name, stage, fraction)
                 }
                 _state.value = State.Done(name, uri, size)
@@ -133,6 +133,7 @@ class VideoExporter(
         source: VideoSource,
         style: VideoStyle,
         cover: Bitmap?,
+        trim: VideoTrim,
         report: (String, Float) -> Unit,
     ): Pair<Uri, Long> {
         val dir = workDir.apply { deleteRecursively(); mkdirs() }
@@ -158,6 +159,17 @@ class VideoExporter(
             }
         }
         if (analysis.durationMs <= 0 || analysis.frames.isEmpty()) throw IOException("в файле нет звука")
+        // Отрезок песни: громкость берём только для него, видео начинается с его начала.
+        val startMs = trim.startMs.coerceIn(0, analysis.durationMs - 1000)
+        val endMs = (trim.endMs ?: analysis.durationMs).coerceIn(startMs + 1000, analysis.durationMs)
+        val firstFrame = (startMs * FPS / 1000).toInt().coerceIn(0, analysis.frames.size - 1)
+        val lastFrame = (endMs * FPS / 1000).toInt().coerceIn(firstFrame + 1, analysis.frames.size)
+        val clipMs = endMs - startMs
+        val clipFrames = analysis.frames.subList(firstFrame, lastFrame)
+        val clipBass = analysis.bass.copyOfRange(
+            firstFrame.coerceAtMost(analysis.bass.size),
+            lastFrame.coerceAtMost(analysis.bass.size),
+        )
         val artwork = cover ?: artwork(source.artworkUrl)
         val custom = if (style.background == BackgroundKind.CUSTOM) {
             withContext(Dispatchers.IO) { styles.loadCustomBackground() }
@@ -172,9 +184,9 @@ class VideoExporter(
             artwork = artwork,
             customBackground = custom,
             style = style,
-            durationMs = analysis.durationMs,
-            frames = analysis.frames,
-            bass = analysis.bass,
+            durationMs = clipMs,
+            frames = clipFrames,
+            bass = clipBass,
             fps = FPS,
         )
         val background = File(dir, "background.png")
@@ -187,7 +199,7 @@ class VideoExporter(
         // 4. Сборка видео.
         val output = File(dir, "video.mp4")
         val start = download + ANALYSIS_SHARE
-        transform(card, background, audio, analysis.durationMs, style.quality, output) { f ->
+        transform(card, background, audio, startMs, endMs, style, output) { f ->
             report("Собираю видео…", start + f * (1f - start))
         }
 
@@ -202,11 +214,16 @@ class VideoExporter(
         card: VideoCard,
         background: File,
         audio: File,
-        durationMs: Long,
-        quality: VideoQuality,
+        startMs: Long,
+        endMs: Long,
+        style: VideoStyle,
         output: File,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
+        val quality = style.quality
+        val durationMs = endMs - startMs
+        val fadeInMs = (style.fadeIn * 1000).toLong().coerceAtMost(durationMs / 2)
+        val fadeOutMs = (style.fadeOut * 1000).toLong().coerceAtMost(durationMs / 2)
         val videoEffects = ArrayList<Effect>()
 
         // Фон может медленно наезжать или «дышать» на басах. Остальное стоит на месте.
@@ -315,6 +332,21 @@ class VideoExporter(
                 override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
             }
         }
+        // Затухание: чёрный слой поверх всего, прозрачность — по времени.
+        if (fadeInMs > 0 || fadeOutMs > 0) {
+            val black = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap = black
+
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                    val ms = presentationTimeUs / 1000f
+                    var visible = 1f
+                    if (fadeInMs > 0) visible = minOf(visible, ms / fadeInMs)
+                    if (fadeOutMs > 0) visible = minOf(visible, (durationMs - ms) / fadeOutMs)
+                    return StaticOverlaySettings.Builder().setAlphaScale(1f - visible.coerceIn(0f, 1f)).build()
+                }
+            }
+        }
         videoEffects += OverlayEffect(overlays)
 
         // Сжатие: кадр собирается в полном размере, а для маленького файла уменьшается в конце.
@@ -330,8 +362,16 @@ class VideoExporter(
             .setFrameRate(quality.fps)
             .setEffects(Effects(listOf(), videoEffects))
             .build()
-        val sound = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio)))
+        val soundItem = MediaItem.Builder()
+            .setUri(Uri.fromFile(audio))
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build(),
+            )
+            .build()
+        val audioEffects = if (fadeInMs > 0 || fadeOutMs > 0) listOf(FadeAudioProcessor(durationMs, fadeInMs, fadeOutMs)) else emptyList()
+        val sound = EditedMediaItem.Builder(soundItem)
             .setRemoveVideo(true)
+            .setEffects(Effects(audioEffects, listOf()))
             .build()
         val composition = Composition.Builder(
             EditedMediaItemSequence.withVideoFrom(listOf(video)),

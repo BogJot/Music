@@ -208,9 +208,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         source: dev.bogjot.music.video.VideoSource,
         style: dev.bogjot.music.video.VideoStyle,
         cover: android.graphics.Bitmap? = null,
+        trim: dev.bogjot.music.video.VideoTrim = dev.bogjot.music.video.VideoTrim(),
     ) {
         graph.videoStyles.save(style)
-        if (graph.videoExporter.start(source, style, cover)) {
+        if (graph.videoExporter.start(source, style, cover, trim)) {
             videoEditor.value = null
         } else {
             say("Подождите: уже делаю другое видео")

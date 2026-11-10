@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package dev.bogjot.music.ui
 
 import android.graphics.Bitmap
@@ -36,6 +38,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SliderDefaults
@@ -76,6 +79,7 @@ import dev.bogjot.music.domain.ParticleKind
 import dev.bogjot.music.domain.PreviewMusic
 import dev.bogjot.music.domain.Spectrum
 import dev.bogjot.music.domain.Stroke
+import dev.bogjot.music.video.VideoTrim
 import dev.bogjot.music.video.DrawingPainter
 import dev.bogjot.music.video.BackgroundKind
 import dev.bogjot.music.video.BarsColor
@@ -117,6 +121,7 @@ private enum class EditorTab(val title: String) {
     BARS("Полоски"),
     PARTICLES("Частицы"),
     EFFECTS("Эффекты"),
+    TRIM("Отрезок"),
 }
 
 @Composable
@@ -130,6 +135,9 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     var customBackground by remember { mutableStateOf<Bitmap?>(null) }
     var backgroundVersion by remember { mutableIntStateOf(0) }
     var tab by remember { mutableStateOf(EditorTab.BACKGROUND) }
+    /** Отрезок песни для видео — доли длительности (0..1). */
+    var trim by remember { mutableStateOf(0f..1f) }
+    val songMs = source.durationMs ?: 0L
     var confirmReset by remember { mutableStateOf(false) }
     var drawingOpen by remember { mutableStateOf(false) }
     var scene by remember { mutableStateOf<PreviewScene?>(null) }
@@ -507,13 +515,67 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             style = style.copy(effects = style.effects.resetTo(defaults.effects, *own.toTypedArray()))
                         }
                     }
+
+                    EditorTab.TRIM -> {
+                        if (songMs > 0) {
+                            val from = (trim.start * songMs).toLong()
+                            val to = (trim.endInclusive * songMs).toLong()
+                            Group("Откуда и докуда", hint = "Двигайте два кружка: левый — начало видео, правый — конец.")
+                            Row(Modifier.padding(horizontal = 16.dp)) {
+                                Text("Начало ${VideoCard.formatTime(from)}", color = Color.White, modifier = Modifier.weight(1f))
+                                Text("Длина ${VideoCard.formatTime(to - from)}", color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
+                                Text("Конец ${VideoCard.formatTime(to)}", color = Color.White)
+                            }
+                            RangeSlider(
+                                value = trim,
+                                onValueChange = { r ->
+                                    // Не короче 5 секунд.
+                                    val min = (5000f / songMs).coerceAtMost(1f)
+                                    trim = if (r.endInclusive - r.start >= min) r else trim
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = AppColors.Chip,
+                                ),
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        } else {
+                            Group("Откуда и докуда", hint = "Длина песни неизвестна — видео будет из всей песни.")
+                        }
+                        SliderRow(
+                            "Плавное появление",
+                            style.fadeIn,
+                            if (style.fadeIn < 0.05f) "нет" else "%.1f с".format(style.fadeIn),
+                            range = 0f..5f,
+                            description = "В начале видео картинка выходит из черноты, а звук плавно становится громче",
+                        ) { style = style.copy(fadeIn = it) }
+                        SliderRow(
+                            "Плавное затухание",
+                            style.fadeOut,
+                            if (style.fadeOut < 0.05f) "нет" else "%.1f с".format(style.fadeOut),
+                            range = 0f..5f,
+                            description = "В конце видео картинка уходит в черноту, а звук плавно стихает",
+                        ) { style = style.copy(fadeOut = it) }
+                        ResetButton("Сбросить отрезок") {
+                            trim = 0f..1f
+                            style = style.copy(fadeIn = defaults.fadeIn, fadeOut = defaults.fadeOut)
+                        }
+                    }
                 }
             }
 
-            QualityRow(style.quality, source.durationMs ?: DEFAULT_DURATION_MS) { style = style.copy(quality = it) }
+            QualityRow(style.quality, if (songMs > 0) ((trim.endInclusive - trim.start) * songMs).toLong() else DEFAULT_DURATION_MS) { style = style.copy(quality = it) }
 
             Button(
-                onClick = { main.startVideo(source, style, customCover) },
+                onClick = {
+                    val clip = if (songMs > 0 && trim != 0f..1f) {
+                        VideoTrim((trim.start * songMs).toLong(), (trim.endInclusive * songMs).toLong())
+                    } else {
+                        VideoTrim()
+                    }
+                    main.startVideo(source, style, customCover, clip)
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                 contentPadding = PaddingValues(vertical = 14.dp),
                 modifier = Modifier
