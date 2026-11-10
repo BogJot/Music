@@ -1,4 +1,4 @@
-name: Сборка APK
+name: Сборка APK и версии для ПК
 
 on:
   push:
@@ -68,15 +68,83 @@ jobs:
           name: Music-apk
           path: Music.apk
 
-      # Свежая сборка всегда лежит на странице Releases под именем «Свежая сборка» —
-      # оттуда её удобно скачать прямо с телефона.
+  # Версия для ПК (Windows): собирается на Windows, рядом кладётся ffmpeg (им плеер разбирает звук).
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: ffmpeg для версии на ПК
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dl
+          New-Item -ItemType Directory -Force desktop/resources/windows | Out-Null
+          $exe = Get-ChildItem ffmpeg-dl -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $exe.FullName desktop/resources/windows/ffmpeg.exe
+          desktop/resources/windows/ffmpeg.exe -hide_banner -version | Select-Object -First 1
+
+      - name: Проверки версии для ПК
+        shell: bash
+        run: ./gradlew --no-daemon -Dorg.gradle.configureondemand=true :desktop:test
+
+      - name: Сборка версии для ПК
+        shell: bash
+        run: ./gradlew --no-daemon -Dorg.gradle.configureondemand=true :desktop:createDistributable
+
+      # Установщик — по желанию: если не соберётся, останется архив.
+      - name: Установщик MSI
+        continue-on-error: true
+        shell: bash
+        run: ./gradlew --no-daemon -Dorg.gradle.configureondemand=true :desktop:packageMsi
+
+      - name: Подготовка файлов
+        shell: pwsh
+        run: |
+          Compress-Archive -Path desktop/build/compose/binaries/main/app/Music -DestinationPath Music-PC.zip
+          $msi = Get-ChildItem desktop/build/compose/binaries/main/msi -Filter *.msi -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) { Copy-Item $msi.FullName Music-PC-Setup.msi }
+          Get-ChildItem Music-PC*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Music-PC
+          path: Music-PC*
+          if-no-files-found: error
+
+  # Свежая сборка всегда лежит на странице Releases под именем «Свежая сборка» —
+  # оттуда удобно скачать APK на телефон и программу для ПК.
+  release:
+    needs: [build, desktop]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Публикация на странице Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest-build --yes --cleanup-tag || true
-          gh release create latest-build Music.apk \
+          ls -la dist
+          FILES="dist/Music.apk"
+          [ -f dist/Music-PC.zip ] && FILES="$FILES dist/Music-PC.zip"
+          [ -f dist/Music-PC-Setup.msi ] && FILES="$FILES dist/Music-PC-Setup.msi"
+          gh release delete latest-build --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create latest-build $FILES \
+            --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Свежая сборка (№${GITHUB_RUN_NUMBER})" \
-            --notes "Ветка: ${GITHUB_REF_NAME}. Коммит: ${GITHUB_SHA::7}. Скачайте Music.apk и откройте его на телефоне."
+            --notes "Ветка: ${GITHUB_REF_NAME}. Коммит: ${GITHUB_SHA::7}. Телефон: Music.apk. Компьютер (Windows): Music-PC-Setup.msi — установщик, или Music-PC.zip — распакуйте и запустите Music.exe."

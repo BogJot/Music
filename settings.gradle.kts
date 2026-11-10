@@ -35,3 +35,5 @@ include(":sources:api")
 include(":sources:newpipe")
 include(":sources:spotify-link")
 include(":sources:ytm-account")
+// Версия для ПК (Windows): тот же поиск и источники, свой интерфейс и плеер.
+include(":desktop")

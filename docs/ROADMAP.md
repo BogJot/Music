@@ -91,3 +91,11 @@
 - Чёткая обложка в видео (`ArtworkLoader`): пробуем адреса от самого большого (`ArtworkUrl.candidates`:
   YouTube maxresdefault → hq720 → sddefault, Google 2048, SoundCloud original, Spotify 1000), у кадров YouTube
   обрезаем чёрные полосы, уменьшаем до размера обложки по шагам вдвое.
+- Версия для ПК (Windows), модуль `desktop` (Compose Multiplatform 1.12.2 + Material 3): поиск (песни YouTube Music,
+  YouTube, SoundCloud, альбомы, исполнители, подсказки, история запросов), страницы исполнителей и альбомов,
+  ссылки YouTube/SoundCloud/Spotify (Spotify — подбор пары `TrackMatcher`, «Сохранить как плейлист»),
+  понравившиеся, плейлисты, история, очередь, перемешивание, повтор, продолжение похожими (радио), текст песни
+  (LRCLIB, строки подсвечиваются под музыку), загрузка в MP3 с обложкой (ffmpeg), пробел — пауза.
+  Плеер: ffmpeg → PCM 44,1 кГц → Java Sound; YouTube — через `StreamProxy` на 127.0.0.1 (куски по 1 МБ, POST, `rn`,
+  перемотка через Range). CI: задача `desktop` на windows-latest кладёт ffmpeg (BtbN) и собирает архив и MSI;
+  задача `release` публикует APK и файлы для ПК вместе.
