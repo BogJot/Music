@@ -146,6 +146,15 @@ data class VideoStyle(
     val cover: CoverShape = CoverShape.ROUNDED,
     /** Полоски кольцом вокруг обложки (только для круглой обложки и пластинки). */
     val barsAroundCover: Boolean = false,
+    /** Тонкие лучи от края круглой обложки: длина — по громкости. */
+    val rays: Boolean = false,
+    /** Как далеко бьют лучи на громких местах: 0 — коротко, 1 — почти до края кадра. */
+    val raysHeight: Float = 0.5f,
+    val raysColor: Int = 0xFFFFFFFF.toInt(),
+    /** Скорость вращения пластинки: 0 — еле крутится, 0,5 — обычная, 1 — быстро. */
+    val vinylSpeed: Float = 0.5f,
+    /** Обложка «бьётся» под бит: 0 — стоит на месте, 1 — сильно. */
+    val coverPulse: Float = 0f,
     val effects: Set<VideoEffect> = setOf(VideoEffect.VIGNETTE),
     val particles: ParticleSettings = ParticleSettings(),
     /** Сила полосок по частотам: бас, низкие, голос, высокие. */
@@ -162,6 +171,9 @@ data class VideoStyle(
 
     /** Полоски на самом деле идут кольцом вокруг обложки. */
     val ringBars: Boolean get() = barsAroundCover && roundCover
+
+    /** Лучи на самом деле рисуются (только у круглой обложки). */
+    val showRays: Boolean get() = rays && roundCover
 
     fun toggle(effect: VideoEffect) = copy(effects = if (effect in effects) effects - effect else effects + effect)
 }
@@ -200,6 +212,11 @@ class VideoStyleStore(private val context: Context) {
             barsColor = enumOr(prefs.getString("bars_color", null), d.barsColor),
             cover = enumOr(prefs.getString("cover", null), d.cover),
             barsAroundCover = prefs.getBoolean("bars_ring", d.barsAroundCover),
+            rays = prefs.getBoolean("rays", d.rays),
+            raysHeight = prefs.float("rays_height", d.raysHeight),
+            raysColor = prefs.getInt("rays_color", d.raysColor),
+            vinylSpeed = prefs.float("vinyl_speed", d.vinylSpeed),
+            coverPulse = prefs.float("cover_pulse", d.coverPulse),
             effects = storedEffects
                 ?.mapNotNull { name -> VideoEffect.entries.firstOrNull { it.name == name } }
                 ?.toSet()
@@ -245,6 +262,11 @@ class VideoStyleStore(private val context: Context) {
             .putString("gradient_direction", style.gradientDirection.name)
             .putFloat("drawing_blur", style.drawingBlur)
             .putBoolean("bars_ring", style.barsAroundCover)
+            .putBoolean("rays", style.rays)
+            .putFloat("rays_height", style.raysHeight)
+            .putInt("rays_color", style.raysColor)
+            .putFloat("vinyl_speed", style.vinylSpeed)
+            .putFloat("cover_pulse", style.coverPulse)
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)
             .putString("cover", style.cover.name)

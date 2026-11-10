@@ -352,12 +352,39 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill("Полоски вокруг обложки", selected = style.barsAroundCover) {
                                     style = style.copy(barsAroundCover = !style.barsAroundCover)
                                 }
+                                Pill("Лучи", selected = style.rays) { style = style.copy(rays = !style.rays) }
                                 Pill("Свечение", selected = style.has(VideoEffect.GLOW)) { style = style.toggle(VideoEffect.GLOW) }
+                            }
+                            if (style.rays) {
+                                SliderRow(
+                                    "Высота лучей",
+                                    style.raysHeight,
+                                    percent(style.raysHeight),
+                                    description = "Тонкие линии от края обложки. Чем больше — тем дальше они бьют на громких местах, на тихих остаются короткими",
+                                ) { style = style.copy(raysHeight = it) }
+                                Group("Цвет лучей")
+                                ColorRow(style.raysColor, swatches) { style = style.copy(raysColor = it) }
                             }
                         } else {
-                            Section("Вокруг обложки", hint = "Полоски вокруг обложки — для формы «Круг» или «Пластинка».") {
+                            Section("Вокруг обложки", hint = "Полоски и лучи вокруг обложки — для формы «Круг» или «Пластинка».") {
                                 Pill("Свечение", selected = style.has(VideoEffect.GLOW)) { style = style.toggle(VideoEffect.GLOW) }
                             }
+                        }
+                        if (style.cover != CoverShape.NONE) {
+                            SliderRow(
+                                "Удары под бит",
+                                style.coverPulse,
+                                if (style.coverPulse <= 0.01f) "выкл" else percent(style.coverPulse),
+                                description = "Обложка чуть увеличивается на каждом ударе баса и сразу возвращается. 0 — стоит на месте",
+                            ) { style = style.copy(coverPulse = it) }
+                        }
+                        if (style.cover == CoverShape.VINYL) {
+                            SliderRow(
+                                "Скорость вращения пластинки",
+                                style.vinylSpeed,
+                                "%.1f об/с".format(java.util.Locale.US, 1f / (8f / dev.bogjot.music.domain.ParticleField.scaleFor(style.vinylSpeed, 4f))).replace('.', ','),
+                                description = "Влево — медленнее, вправо — быстрее. Середина — обычная скорость",
+                            ) { style = style.copy(vinylSpeed = it) }
                         }
                         Section("Показывать") {
                             Pill("Название и исполнитель", selected = style.showText) { style = style.copy(showText = !style.showText) }
@@ -368,6 +395,11 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             style = style.copy(
                                 cover = defaults.cover,
                                 barsAroundCover = defaults.barsAroundCover,
+                                rays = defaults.rays,
+                                raysHeight = defaults.raysHeight,
+                                raysColor = defaults.raysColor,
+                                vinylSpeed = defaults.vinylSpeed,
+                                coverPulse = defaults.coverPulse,
                                 showText = defaults.showText,
                                 showTime = defaults.showTime,
                                 effects = style.effects.resetTo(defaults.effects, VideoEffect.GLOW),
@@ -676,6 +708,7 @@ private data class CardKey(
     val line: Boolean,
     val ring: Boolean,
     val artwork: Bitmap?,
+    val pulse: Boolean = false,
 )
 
 private fun buildScene(
@@ -711,6 +744,7 @@ private fun buildScene(
     val cardKey = CardKey(
         style.format, style.cover, style.has(VideoEffect.VIGNETTE), style.has(VideoEffect.GLOW),
         style.showText, style.showTime, style.bars == BarsStyle.LINE, style.ringBars, artwork,
+        style.coverPulse > 0.01f,
     )
     val cardLayer = if (previous != null && previous.cardKey == cardKey) {
         previous.cardLayer
@@ -720,6 +754,8 @@ private fun buildScene(
     // Превью меньше кадра: с «мипмапами» уменьшенная картинка не рябит.
     card.strip.setHasMipMap(true)
     card.ringLayer?.setHasMipMap(true)
+    card.raysLayer?.setHasMipMap(true)
+    card.coverLayer?.setHasMipMap(true)
     card.vinyl?.setHasMipMap(true)
     card.particles?.setHasMipMap(true)
     card.grain?.setHasMipMap(true)

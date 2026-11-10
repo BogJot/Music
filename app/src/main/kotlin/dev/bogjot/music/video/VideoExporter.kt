@@ -240,13 +240,40 @@ class VideoExporter(
         val cardBitmap = withContext(Dispatchers.Default) { card.drawCard() }
         overlays += BitmapOverlay.createStaticBitmapOverlay(cardBitmap)
 
-        // Пластинка крутится.
+        // Лучи от обложки — длина по громкости.
+        card.raysLayer?.let { rays ->
+            val raysSettings = at(card.coverCenterY).build()
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                    card.drawRays(presentationTimeUs)
+                    return rays
+                }
+
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = raysSettings
+            }
+        }
+
+        // Обложка, которая бьётся под бит.
+        card.coverLayer?.let { cover ->
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap = cover
+
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                    val s = card.coverScale(presentationTimeUs)
+                    return at(card.coverCenterY).setScale(s, s).build()
+                }
+            }
+        }
+
+        // Пластинка крутится (и бьётся под бит, если включено).
         card.vinyl?.let { vinyl ->
             overlays += object : BitmapOverlay() {
                 override fun getBitmap(presentationTimeUs: Long): Bitmap = vinyl
 
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
-                    at(card.coverCenterY).setRotationDegrees(-card.vinylAngle(presentationTimeUs)).build()
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                    val s = card.coverScale(presentationTimeUs)
+                    return at(card.coverCenterY).setRotationDegrees(-card.vinylAngle(presentationTimeUs)).setScale(s, s).build()
+                }
             }
         }
 

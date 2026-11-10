@@ -346,38 +346,7 @@ class VideoCard(
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), vignette)
         }
 
-        if (hasCover) {
-            val round = style.cover == CoverShape.CIRCLE || style.cover == CoverShape.VINYL
-            val corner = when (style.cover) {
-                CoverShape.ROUNDED -> coverSize * 0.05f
-                else -> 0f
-            }
-            if (style.has(VideoEffect.GLOW)) {
-                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = accent
-                    alpha = 170
-                    maskFilter = BlurMaskFilter(coverSize * 0.16f, BlurMaskFilter.Blur.NORMAL)
-                }
-                val r = RectF(coverRect).apply { inset(-coverSize * 0.03f, -coverSize * 0.03f) }
-                if (round) canvas.drawOval(r, glow) else canvas.drawRoundRect(r, corner, corner, glow)
-            } else {
-                val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.BLACK
-                    setShadowLayer(48f, 0f, 16f, 0x99000000.toInt())
-                }
-                if (round) canvas.drawOval(coverRect, shadow) else canvas.drawRoundRect(coverRect, corner, corner, shadow)
-            }
-            if (style.cover != CoverShape.VINYL) {
-                canvas.save()
-                canvas.clipPath(
-                    Path().apply {
-                        if (round) addOval(coverRect, Path.Direction.CW) else addRoundRect(coverRect, corner, corner, Path.Direction.CW)
-                    },
-                )
-                drawArtwork(canvas, coverRect)
-                canvas.restore()
-            }
-        }
+        if (hasCover && !pulsing) drawCover(canvas, coverRect)
 
         if (style.showText) {
             canvas.save()
@@ -390,6 +359,41 @@ class VideoCard(
             canvas.restore()
         }
         return bitmap
+    }
+
+    /** Свечение или тень и сама обложка (у пластинки — только свечение: она рисуется отдельно) в [rect]. */
+    private fun drawCover(canvas: Canvas, rect: RectF) {
+        val side = rect.width()
+        val round = style.cover == CoverShape.CIRCLE || style.cover == CoverShape.VINYL
+        val corner = when (style.cover) {
+            CoverShape.ROUNDED -> side * 0.05f
+            else -> 0f
+        }
+        if (style.has(VideoEffect.GLOW)) {
+            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent
+                alpha = 170
+                maskFilter = BlurMaskFilter(side * 0.16f, BlurMaskFilter.Blur.NORMAL)
+            }
+            val r = RectF(rect).apply { inset(-side * 0.03f, -side * 0.03f) }
+            if (round) canvas.drawOval(r, glow) else canvas.drawRoundRect(r, corner, corner, glow)
+        } else {
+            val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                setShadowLayer(48f, 0f, 16f, 0x99000000.toInt())
+            }
+            if (round) canvas.drawOval(rect, shadow) else canvas.drawRoundRect(rect, corner, corner, shadow)
+        }
+        if (style.cover != CoverShape.VINYL) {
+            canvas.save()
+            canvas.clipPath(
+                Path().apply {
+                    if (round) addOval(rect, Path.Direction.CW) else addRoundRect(rect, corner, corner, Path.Direction.CW)
+                },
+            )
+            drawArtwork(canvas, rect)
+            canvas.restore()
+        }
     }
 
     /** Обложка, заранее уменьшенная ровно до нужного размера (в несколько шагов — так она чёткая). */
@@ -417,7 +421,92 @@ class VideoCard(
     val vinyl: Bitmap? = if (style.cover == CoverShape.VINYL && coverSize > 0) drawVinyl() else null
 
     /** Угол поворота пластинки по часовой стрелке в момент [timeUs]. */
-    fun vinylAngle(timeUs: Long): Float = (timeUs / 1_000_000f * 360f / VINYL_TURN_SECONDS) % 360f
+    fun vinylAngle(timeUs: Long): Float = (timeUs / 1_000_000f * 360f / vinylTurnSeconds) % 360f
+
+    /** Секунд на оборот: ползунок «Скорость вращения» (середина — 8 с, края — в 4 раза медленнее/быстрее). */
+    private val vinylTurnSeconds = VINYL_TURN_SECONDS / ParticleField.scaleFor(style.vinylSpeed, 4f)
+
+    // ---------- Обложка бьётся под бит ----------
+
+    /** Обложка не в общем слое, а отдельно — чтобы увеличиваться на ударах. */
+    private val pulsing = hasCover && style.coverPulse > 0.01f
+
+    /** Удары: бас резко выше своего среднего — сразу вверх, затем быстро (~0,15 с) спадает. */
+    private val beat: FloatArray = if (pulsing) beats(bass) else FloatArray(0)
+
+    /** Во сколько раз увеличить обложку в момент [timeUs] (1 — обычный размер). */
+    fun coverScale(timeUs: Long): Float =
+        if (pulsing) 1f + style.coverPulse * MAX_PULSE * valueAt(beat, timeUs) else 1f
+
+    /** Обложка со свечением/тенью отдельным слоем (только если она бьётся под бит). */
+    val coverLayer: Bitmap? = if (pulsing) {
+        val side = (coverSize * COVER_LAYER).roundToInt()
+        Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { bitmap ->
+            val inset = (side - coverSize) / 2f
+            drawCover(Canvas(bitmap), RectF(inset, inset, inset + coverSize, inset + coverSize))
+        }
+    } else {
+        null
+    }
+
+    private fun beats(values: FloatArray): FloatArray {
+        val avgK = 1f - exp(-1000f / fps / 500f)
+        val down = 1f - exp(-1000f / fps / 150f)
+        var avg = 0f
+        var v = 0f
+        return FloatArray(values.size) { i ->
+            val hit = ((values[i] - avg * 0.85f) * 3f).coerceIn(0f, 1f)
+            avg += (values[i] - avg) * avgK
+            v = if (hit > v) hit else v + (hit - v) * down
+            v
+        }
+    }
+
+    // ---------- Лучи вокруг круглой обложки ----------
+
+    private val raysMode = style.showRays && hasCover
+
+    /** Слой с лучами: квадрат во всю ширину (или высоту) кадра, середина — на обложке. */
+    val raysLayer: Bitmap? = if (raysMode) min(width, height).let { Bitmap.createBitmap(it, it, Bitmap.Config.ARGB_8888) } else null
+    private val raysCanvas: Canvas? = raysLayer?.let { Canvas(it) }
+    private var drawnRaysFrame = -1
+    private val raysJitter = Random(7).let { r -> FloatArray(RAYS) { 0.35f + 0.65f * r.nextFloat() } }
+    private val raysPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 3.5f
+        color = this@VideoCard.style.raysColor
+    }
+    private val raysLines = FloatArray(RAYS * 4)
+
+    /** Лучи: от края обложки наружу, на громких местах — очень длинные, у каждого своя длина. */
+    fun drawRays(timeUs: Long) {
+        val canvas = raysCanvas ?: return
+        val frame = frameAt(timeUs)
+        if (frame == drawnRaysFrame) return
+        drawnRaysFrame = frame
+        val layer = raysLayer ?: return
+        layer.eraseColor(Color.TRANSPARENT)
+        val levels = levelsAt(frame)
+        val c = layer.width / 2f
+        val inner = coverSize / 2f * coverScale(timeUs) + coverSize * 0.02f
+        val reach = (c - inner - 6f).coerceAtLeast(0f) * (0.2f + 0.8f * style.raysHeight)
+        // Чем выше ползунок, тем сильнее разница между тихим и громким.
+        val power = 1.3f + style.raysHeight
+        for (k in 0 until RAYS) {
+            val a = (k + 0.5f) / RAYS
+            val theta = a * 2f * PI.toFloat()
+            val dx = sin(theta)
+            val dy = -cos(theta)
+            val level = ringLevel(levels, a).coerceIn(0f, 1f)
+            val length = 4f + reach * Math.pow(level.toDouble(), power.toDouble()).toFloat() * raysJitter[k]
+            raysLines[k * 4] = c + dx * inner
+            raysLines[k * 4 + 1] = c + dy * inner
+            raysLines[k * 4 + 2] = c + dx * (inner + length)
+            raysLines[k * 4 + 3] = c + dy * (inner + length)
+        }
+        canvas.drawLines(raysLines, raysPaint)
+    }
 
     private fun drawVinyl(): Bitmap {
         val size = coverSize
@@ -932,8 +1021,20 @@ class VideoCard(
             canvas.drawBitmap(it, null, fullRect, layerPaint)
         }
         canvas.drawBitmap(card, null, fullRect, layerPaint)
+        raysLayer?.let {
+            drawRays(timeUs)
+            canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
+        }
+        val pulse = coverScale(timeUs)
+        coverLayer?.let {
+            canvas.save()
+            canvas.scale(pulse, pulse, width / 2f, coverCenterY)
+            canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
+            canvas.restore()
+        }
         vinyl?.let {
             canvas.save()
+            canvas.scale(pulse, pulse, width / 2f, coverCenterY)
             canvas.rotate(vinylAngle(timeUs), width / 2f, coverCenterY)
             canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
             canvas.restore()
@@ -1064,6 +1165,11 @@ class VideoCard(
         /** «Дыхание»: удар баса увеличивает фон не больше чем на 3 %. */
         private const val BREATH_ZOOM = 0.03f
         private const val VINYL_TURN_SECONDS = 8f
+        /** На самом сильном ударе (ползунок на максимуме) обложка больше на 14 %. */
+        private const val MAX_PULSE = 0.14f
+        /** Слой обложки больше её самой — чтобы влезли свечение и тень. */
+        private const val COVER_LAYER = 1.5f
+        private const val RAYS = 220
 
         private const val GRAIN_POINTS = 2200
         private const val GRAIN_FPS = 30
