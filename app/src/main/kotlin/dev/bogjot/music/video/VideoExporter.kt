@@ -15,11 +15,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.common.Effect
 import androidx.media3.common.OverlaySettings
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
+import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -27,6 +30,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import dev.bogjot.music.data.LibraryRepository
 import dev.bogjot.music.library.Downloads
 import kotlinx.coroutines.CancellationException
@@ -77,7 +81,8 @@ class VideoExporter(
         val title: String
 
         data class Working(override val title: String, val stage: String, val fraction: Float) : State
-        data class Done(override val title: String, val uri: Uri) : State
+        /** [sizeBytes] — сколько весит готовое видео. */
+        data class Done(override val title: String, val uri: Uri, val sizeBytes: Long) : State
         data class Failed(override val title: String, val message: String) : State
     }
 
@@ -98,8 +103,10 @@ class VideoExporter(
         _state.value = State.Working(name, "Готовлюсь…", 0f)
         job = scope.launch {
             try {
-                val uri = export(source, style, cover) { stage, fraction -> _state.value = State.Working(name, stage, fraction) }
-                _state.value = State.Done(name, uri)
+                val (uri, size) = export(source, style, cover) { stage, fraction ->
+                    _state.value = State.Working(name, stage, fraction)
+                }
+                _state.value = State.Done(name, uri, size)
             } catch (e: CancellationException) {
                 _state.value = null
                 throw e
@@ -122,7 +129,12 @@ class VideoExporter(
         if (job?.isActive != true) _state.value = null
     }
 
-    private suspend fun export(source: VideoSource, style: VideoStyle, cover: Bitmap?, report: (String, Float) -> Unit): Uri {
+    private suspend fun export(
+        source: VideoSource,
+        style: VideoStyle,
+        cover: Bitmap?,
+        report: (String, Float) -> Unit,
+    ): Pair<Uri, Long> {
         val dir = workDir.apply { deleteRecursively(); mkdirs() }
 
         // 1. Звук: скачанный файл или временная загрузка.
@@ -175,13 +187,15 @@ class VideoExporter(
         // 4. Сборка видео.
         val output = File(dir, "video.mp4")
         val start = download + ANALYSIS_SHARE
-        transform(card, background, audio, analysis.durationMs, output) { f ->
+        transform(card, background, audio, analysis.durationMs, style.quality, output) { f ->
             report("Собираю видео…", start + f * (1f - start))
         }
 
         // 5. В Галерею.
         report("Сохраняю…", 1f)
-        return withContext(Dispatchers.IO) { saveToGallery(output, "${source.artist} - ${source.title}") }
+        val size = output.length()
+        val uri = withContext(Dispatchers.IO) { saveToGallery(output, "${source.artist} - ${source.title}") }
+        return uri to size
     }
 
     private suspend fun transform(
@@ -189,6 +203,7 @@ class VideoExporter(
         background: File,
         audio: File,
         durationMs: Long,
+        quality: VideoQuality,
         output: File,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
@@ -275,13 +290,17 @@ class VideoExporter(
         }
         videoEffects += OverlayEffect(overlays)
 
+        // Сжатие: кадр собирается в полном размере, а для маленького файла уменьшается в конце.
+        val frameShortSide = minOf(card.width, card.height)
+        if (quality.shortSide < frameShortSide) videoEffects += Presentation.createForShortSide(quality.shortSide)
+
         val picture = MediaItem.Builder()
             .setUri(Uri.fromFile(background))
             .setMimeType(MimeTypes.IMAGE_PNG)
             .setImageDurationMs(durationMs)
             .build()
         val video = EditedMediaItem.Builder(picture)
-            .setFrameRate(FPS)
+            .setFrameRate(quality.fps)
             .setEffects(Effects(listOf(), videoEffects))
             .build()
         val sound = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio)))
@@ -306,7 +325,16 @@ class VideoExporter(
             }
             try {
                 suspendCancellableCoroutine { cont ->
+                    val encoders = DefaultEncoderFactory.Builder(context)
+                        .setRequestedVideoEncoderSettings(
+                            VideoEncoderSettings.Builder().setBitrate(quality.videoBitrate).build(),
+                        )
+                        .setRequestedAudioEncoderSettings(
+                            AudioEncoderSettings.Builder().setBitrate(quality.audioBitrate).build(),
+                        )
+                        .build()
                     val t = Transformer.Builder(context)
+                        .setEncoderFactory(encoders)
                         .setVideoMimeType(MimeTypes.VIDEO_H264)
                         .setAudioMimeType(MimeTypes.AUDIO_AAC)
                         .addListener(object : Transformer.Listener {
@@ -366,7 +394,7 @@ class VideoExporter(
     }
 
     private companion object {
-        /** 60 кадров в секунду — движение от баса выглядит плавным. */
+        /** Звук разбирается 60 раз в секунду (а кадров в видео — 30 или 60, см. [VideoQuality]). */
         const val FPS = 60
         const val BARS = 48
 

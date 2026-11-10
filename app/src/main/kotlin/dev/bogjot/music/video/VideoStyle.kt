@@ -37,6 +37,29 @@ enum class BackgroundKind(val title: String) {
     val isImage: Boolean get() = this == COVER || this == CUSTOM
 }
 
+/**
+ * Размер файла: сжатие видео. Обложка и полоски почти не двигаются, поэтому даже сильное сжатие
+ * выглядит прилично. [shortSide] — меньшая сторона кадра, [fps] — кадров в секунду,
+ * битрейты — бит в секунду.
+ */
+enum class VideoQuality(
+    val title: String,
+    val hint: String,
+    val shortSide: Int,
+    val fps: Int,
+    val videoBitrate: Int,
+    val audioBitrate: Int,
+) {
+    SMALL("Маленький", "720p, 30 кадров/с — удобно отправлять в мессенджерах", 720, 30, 1_200_000, 128_000),
+    MEDIUM("Обычный", "1080p, 30 кадров/с — хорошее качество", 1080, 30, 2_500_000, 160_000),
+    HIGH("Высокое качество", "1080p, 60 кадров/с — самое плавное, но файл большой", 1080, 60, 8_000_000, 192_000),
+    ;
+
+    /** Примерный размер файла в мегабайтах для песни длиной [durationMs]. */
+    fun estimateMb(durationMs: Long): Int =
+        ((videoBitrate + audioBitrate).toLong() * durationMs / 8 / 1000 / 1_000_000).toInt().coerceAtLeast(1)
+}
+
 /** Как выглядит полоса длительности. */
 enum class BarsStyle(val title: String) {
     COLUMNS("Столбики"),
@@ -129,6 +152,8 @@ data class VideoStyle(
     val gains: BandGains = BandGains(),
     val showText: Boolean = true,
     val showTime: Boolean = true,
+    /** Размер файла (сжатие). */
+    val quality: VideoQuality = VideoQuality.MEDIUM,
 ) {
     fun has(effect: VideoEffect) = effect in effects
 
@@ -199,6 +224,7 @@ class VideoStyleStore(private val context: Context) {
             ),
             showText = prefs.getBoolean("show_text", d.showText),
             showTime = prefs.getBoolean("show_time", d.showTime),
+            quality = enumOr(prefs.getString("quality", null), d.quality),
         )
         return if (style.background == BackgroundKind.CUSTOM && !customBackgroundFile.exists()) {
             style.copy(background = d.background)
@@ -235,6 +261,7 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("gain_high", style.gains.high)
             .putBoolean("show_text", style.showText)
             .putBoolean("show_time", style.showTime)
+            .putString("quality", style.quality.name)
             .apply()
         runCatching {
             if (style.drawing.isEmpty) drawingFile.delete() else drawingFile.writeText(style.drawing.serialize())

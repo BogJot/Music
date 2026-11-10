@@ -69,7 +69,9 @@ fun VideoExportDialog(main: MainViewModel) {
             containerColor = AppColors.Card,
             title = { Text("Видео готово") },
             text = {
-                Text("«${current.title}» сохранено в Галерею (папка Movies/Music).")
+                val mb = current.sizeBytes / 1_000_000.0
+                val size = if (mb >= 10) "%.0f".format(mb) else "%.1f".format(mb)
+                Text("«${current.title}» сохранено в Галерею (папка Movies/Music). Размер: $size МБ.")
             },
             confirmButton = {
                 TextButton(onClick = {

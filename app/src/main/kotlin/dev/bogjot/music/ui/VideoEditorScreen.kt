@@ -87,6 +87,7 @@ import dev.bogjot.music.video.ParticleSettings
 import dev.bogjot.music.video.VideoCard
 import dev.bogjot.music.video.VideoEffect
 import dev.bogjot.music.video.VideoFormat
+import dev.bogjot.music.video.VideoQuality
 import dev.bogjot.music.video.VideoSource
 import dev.bogjot.music.video.VideoStyle
 import kotlinx.coroutines.Dispatchers
@@ -461,6 +462,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                 }
             }
 
+            QualityRow(style.quality, source.durationMs ?: DEFAULT_DURATION_MS) { style = style.copy(quality = it) }
+
             Button(
                 onClick = { main.startVideo(source, style, customCover) },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
@@ -597,6 +600,37 @@ private fun SliderRow(
 private fun GainRow(title: String, value: Float, description: String, onChange: (Float) -> Unit) {
     SliderRow(title, value, percent(value), range = 0f..BandGains.MAX, description = description) { v ->
         onChange(if (abs(v - 1f) < 0.06f) 1f else v)
+    }
+}
+
+/** Сжатие: сколько будет весить видео. */
+@Composable
+private fun QualityRow(quality: VideoQuality, durationMs: Long, onPick: (VideoQuality) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text(
+            "Размер файла",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Text(
+            quality.hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = AppColors.TextSecondary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            VideoQuality.entries.forEach { q ->
+                Pill("${q.title} · ≈${q.estimateMb(durationMs)} МБ", selected = q == quality) { onPick(q) }
+            }
+        }
     }
 }
 
