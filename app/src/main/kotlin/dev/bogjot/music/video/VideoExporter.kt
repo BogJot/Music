@@ -235,15 +235,30 @@ class VideoExporter(
             }
         }
 
-        // Полоса длительности — своя для каждого кадра.
-        val stripSettings = at(card.stripCenterY).build()
-        overlays += object : BitmapOverlay() {
-            override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                card.drawStrip(presentationTimeUs)
-                return card.strip
-            }
+        // Кольцо полосок вокруг круглой обложки.
+        card.ringLayer?.let { ring ->
+            val ringSettings = at(card.ringCenterY).build()
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                    card.drawRing(presentationTimeUs)
+                    return ring
+                }
 
-            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = stripSettings
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = ringSettings
+            }
+        }
+
+        // Полоса длительности (в режиме кольца — только время) — своя для каждого кадра.
+        if (card.hasStrip) {
+            val stripSettings = at(card.stripCenterY).build()
+            overlays += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                    card.drawStrip(presentationTimeUs)
+                    return card.strip
+                }
+
+                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = stripSettings
+            }
         }
 
         // Зерно плёнки — поверх всего.

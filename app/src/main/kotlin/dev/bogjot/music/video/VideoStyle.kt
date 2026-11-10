@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import dev.bogjot.music.domain.BandGains
+import dev.bogjot.music.domain.Drawing
 import dev.bogjot.music.domain.ParticleField
 import dev.bogjot.music.domain.ParticleKind
 import java.io.File
@@ -19,12 +20,17 @@ enum class VideoFormat(val title: String, val width: Int, val height: Int) {
     HORIZONTAL("16:9", 1920, 1080),
 }
 
-/** Что за картинкой. Размытие и затемнение картинки — ползунками ([VideoStyle.blur], [VideoStyle.dim]). */
+/**
+ * Что за картинкой. Размытие и затемнение картинки — ползунками ([VideoStyle.blur], [VideoStyle.dim]).
+ * Поверх любого фона можно нарисовать пальцем ([VideoStyle.drawing]).
+ */
 enum class BackgroundKind(val title: String) {
     COVER("Обложка"),
+    CUSTOM("Своя картинка"),
+    COLOR("Цвет"),
+    CUSTOM_GRADIENT("Градиент"),
     GRADIENT("Цвета обложки"),
     BLACK("Без фона"),
-    CUSTOM("Своя картинка"),
     ;
 
     /** Фон — картинка (его можно размыть и затемнить). */
@@ -39,6 +45,14 @@ enum class BarsStyle(val title: String) {
     THIN("Тонкие"),
     EQUALIZER("Эквалайзер"),
     LINE("Простая линия"),
+}
+
+/** Куда идёт градиент фона. */
+enum class GradientDirection(val title: String) {
+    VERTICAL("Сверху вниз"),
+    DIAGONAL("Наискосок"),
+    HORIZONTAL("Слева направо"),
+    RADIAL("Из центра"),
 }
 
 enum class BarsColor(val title: String) {
@@ -95,9 +109,20 @@ data class VideoStyle(
     val blur: Float = 0.6f,
     /** Затемнение фона-картинки: 0 — как есть, 1 — почти чёрная. */
     val dim: Float = 0.5f,
+    /** Цвет фона «Цвет». */
+    val backgroundColor: Int = 0xFF1E1B4B.toInt(),
+    /** Цвета и направление фона «Градиент». */
+    val gradientFrom: Int = 0xFF7C3AED.toInt(),
+    val gradientTo: Int = 0xFFDB2777.toInt(),
+    val gradientDirection: GradientDirection = GradientDirection.DIAGONAL,
+    /** Рисунок пальцем поверх фона и насколько он размыт (0 — чёткий, 1 — мягкое свечение). */
+    val drawing: Drawing = Drawing(),
+    val drawingBlur: Float = 0f,
     val bars: BarsStyle = BarsStyle.COLUMNS,
     val barsColor: BarsColor = BarsColor.WHITE,
     val cover: CoverShape = CoverShape.ROUNDED,
+    /** Полоски кольцом вокруг обложки (только для круглой обложки и пластинки). */
+    val barsAroundCover: Boolean = false,
     val effects: Set<VideoEffect> = setOf(VideoEffect.VIGNETTE),
     val particles: ParticleSettings = ParticleSettings(),
     /** Сила полосок по частотам: бас, низкие, голос, высокие. */
@@ -106,6 +131,12 @@ data class VideoStyle(
     val showTime: Boolean = true,
 ) {
     fun has(effect: VideoEffect) = effect in effects
+
+    /** Обложка круглая — вокруг неё можно пустить полоски. */
+    val roundCover: Boolean get() = cover == CoverShape.CIRCLE || cover == CoverShape.VINYL
+
+    /** Полоски на самом деле идут кольцом вокруг обложки. */
+    val ringBars: Boolean get() = barsAroundCover && roundCover
 
     fun toggle(effect: VideoEffect) = copy(effects = if (effect in effects) effects - effect else effects + effect)
 }
@@ -116,6 +147,9 @@ class VideoStyleStore(private val context: Context) {
 
     /** Своя картинка для фона (уменьшенная копия выбранной из Галереи). */
     val customBackgroundFile: File get() = File(context.filesDir, "video_background.jpg")
+
+    /** Рисунок на фоне. */
+    private val drawingFile: File get() = File(context.filesDir, "video_drawing.txt")
 
     fun load(): VideoStyle {
         val d = VideoStyle()
@@ -131,9 +165,16 @@ class VideoStyleStore(private val context: Context) {
             background = enumOr(storedBackground, d.background),
             blur = if (oldSharpCover) 0f else prefs.float("blur", d.blur),
             dim = prefs.float("dim", d.dim),
+            backgroundColor = prefs.getInt("background_color", d.backgroundColor),
+            gradientFrom = prefs.getInt("gradient_from", d.gradientFrom),
+            gradientTo = prefs.getInt("gradient_to", d.gradientTo),
+            gradientDirection = enumOr(prefs.getString("gradient_direction", null), d.gradientDirection),
+            drawing = runCatching { drawingFile.takeIf { it.exists() }?.readText()?.let(Drawing::parse) }.getOrNull() ?: d.drawing,
+            drawingBlur = prefs.float("drawing_blur", d.drawingBlur),
             bars = enumOr(prefs.getString("bars", null), d.bars),
             barsColor = enumOr(prefs.getString("bars_color", null), d.barsColor),
             cover = enumOr(prefs.getString("cover", null), d.cover),
+            barsAroundCover = prefs.getBoolean("bars_ring", d.barsAroundCover),
             effects = storedEffects
                 ?.mapNotNull { name -> VideoEffect.entries.firstOrNull { it.name == name } }
                 ?.toSet()
@@ -172,6 +213,12 @@ class VideoStyleStore(private val context: Context) {
             .putString("background", style.background.name)
             .putFloat("blur", style.blur)
             .putFloat("dim", style.dim)
+            .putInt("background_color", style.backgroundColor)
+            .putInt("gradient_from", style.gradientFrom)
+            .putInt("gradient_to", style.gradientTo)
+            .putString("gradient_direction", style.gradientDirection.name)
+            .putFloat("drawing_blur", style.drawingBlur)
+            .putBoolean("bars_ring", style.barsAroundCover)
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)
             .putString("cover", style.cover.name)
@@ -189,6 +236,9 @@ class VideoStyleStore(private val context: Context) {
             .putBoolean("show_text", style.showText)
             .putBoolean("show_time", style.showTime)
             .apply()
+        runCatching {
+            if (style.drawing.isEmpty) drawingFile.delete() else drawingFile.writeText(style.drawing.serialize())
+        }
     }
 
     /** Сохранить картинку из Галереи как фон. */

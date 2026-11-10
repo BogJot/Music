@@ -13,6 +13,7 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -22,6 +23,7 @@ import dev.bogjot.music.domain.BandGains
 import dev.bogjot.music.domain.ImageMath
 import dev.bogjot.music.domain.ParticleField
 import dev.bogjot.music.domain.ParticleKind
+import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.floor
@@ -91,26 +93,42 @@ class VideoCard(
     private val titleLayout = text(title.ifBlank { "—" }, titlePaint, maxLines = if (vertical) 2 else 1)
     private val artistLayout = text(artist.ifBlank { " " }, artistPaint, maxLines = 1)
 
+    /** Полоски кольцом вокруг круглой обложки (вместо полосы внизу). */
+    private val ringMode = style.ringBars
+
     private val barsHeight = when {
+        ringMode -> 0
         style.bars == BarsStyle.LINE -> 40
         vertical -> 220
         else -> 150
     }
-    private val stripHeight = barsHeight + if (style.showTime) TIME_GAP + 48 else 0
+    private val stripHeight = when {
+        ringMode -> if (style.showTime) TIME_ROW else 0
+        else -> barsHeight + if (style.showTime) TIME_GAP + TIME_ROW else 0
+    }
+
+    /** Есть ли полоса внизу (в режиме кольца — только время, если оно включено). */
+    val hasStrip: Boolean = stripHeight > 0
     private val textHeight = if (style.showText) titleLayout.height + GAP_TITLE + artistLayout.height else 0
     private val hasCover = style.cover != CoverShape.NONE
 
-    /** Размер обложки: сколько влезает, но не больше [MAX_COVER]. */
-    private val coverSize: Int = if (!hasCover) {
+    /** Сторона квадрата под обложку; в режиме кольца — обложка вместе с кольцом полосок. */
+    private val blockSize: Int = if (!hasCover) {
         0
     } else {
         val margin = if (vertical) 160 else 70
-        var other = stripHeight + GAP_COVER
-        if (style.showText) other += textHeight + GAP_TEXT
-        (height - 2 * margin - other).coerceIn(MIN_COVER, min(MAX_COVER, contentWidth))
+        var other = 0
+        if (style.showText) other += textHeight + GAP_COVER
+        if (hasStrip) other += stripHeight + if (style.showText) GAP_TEXT else GAP_COVER
+        val biggest = if (ringMode) min(MAX_RING_BLOCK, contentWidth) else min(MAX_COVER, contentWidth)
+        (height - 2 * margin - other).coerceIn(MIN_COVER, biggest)
     }
 
-    private val coverTop: Int
+    /** Размер самой обложки (или пластинки). */
+    private val coverSize: Int =
+        if (ringMode) (blockSize / (1f + 2f * (RING_GAP + RING_DEPTH))).roundToInt() else blockSize
+
+    private val blockTop: Int
     private val titleTop: Int
     private val artistTop: Int
 
@@ -118,21 +136,25 @@ class VideoCard(
     val stripTop: Int
 
     init {
-        var total = stripHeight
-        if (hasCover) total += coverSize + GAP_COVER
-        if (style.showText) total += textHeight + GAP_TEXT
+        val textGap = if (hasCover) GAP_COVER else 0
+        val stripGap = if (style.showText) GAP_TEXT else textGap
+        var total = blockSize
+        if (style.showText) total += textGap + textHeight
+        if (hasStrip) total += stripGap + stripHeight
         var y = (height - total) / 2
-        coverTop = y
-        if (hasCover) y += coverSize + GAP_COVER
+        blockTop = y
+        y += blockSize
+        if (style.showText) y += textGap
         titleTop = y
         artistTop = y + titleLayout.height + GAP_TITLE
-        if (style.showText) y += textHeight + GAP_TEXT
+        if (style.showText) y += textHeight
+        if (hasStrip) y += stripGap
         stripTop = y
     }
 
     private val coverRect = RectF(
-        (width - coverSize) / 2f, coverTop.toFloat(),
-        (width + coverSize) / 2f, (coverTop + coverSize).toFloat(),
+        (width - coverSize) / 2f, blockTop + (blockSize - coverSize) / 2f,
+        (width + coverSize) / 2f, blockTop + (blockSize + coverSize) / 2f,
     )
 
     /** Середина обложки по вертикали (для слоя с пластинкой). */
@@ -183,6 +205,11 @@ class VideoCard(
             BackgroundKind.COVER ->
                 if (artwork != null) drawPicture(canvas, artwork, frameCrop(artwork, squareFirst = true), paint) else drawGradient(canvas, paint)
             BackgroundKind.GRADIENT -> drawGradient(canvas, paint)
+            BackgroundKind.COLOR -> {
+                paint.color = style.backgroundColor
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            }
+            BackgroundKind.CUSTOM_GRADIENT -> drawUserGradient(canvas, paint)
             BackgroundKind.BLACK -> canvas.drawColor(BLACK)
             BackgroundKind.CUSTOM -> {
                 val image = customBackground ?: artwork
@@ -193,7 +220,57 @@ class VideoCard(
                 }
             }
         }
+        if (!style.drawing.isEmpty) {
+            val layer = drawingLayer()
+            paint.color = Color.WHITE
+            canvas.drawBitmap(layer, 0f, 0f, paint)
+            layer.recycle()
+        }
         return bitmap
+    }
+
+    /** Градиент из выбранных цветов. */
+    private fun drawUserGradient(canvas: Canvas, paint: Paint) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val from = style.gradientFrom
+        val to = style.gradientTo
+        paint.shader = when (style.gradientDirection) {
+            GradientDirection.VERTICAL -> LinearGradient(0f, 0f, 0f, h, from, to, Shader.TileMode.CLAMP)
+            GradientDirection.HORIZONTAL -> LinearGradient(0f, 0f, w, 0f, from, to, Shader.TileMode.CLAMP)
+            GradientDirection.DIAGONAL -> LinearGradient(0f, 0f, w, h, from, to, Shader.TileMode.CLAMP)
+            GradientDirection.RADIAL -> RadialGradient(w / 2f, h / 2f, hypot(w, h) / 2f, from, to, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
+    }
+
+    /** Рисунок пальцем на прозрачном слое; размытие — ползунком «Размытие рисунка». */
+    private fun drawingLayer(): Bitmap {
+        val layer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        DrawingPainter.draw(Canvas(layer), style.drawing, width.toFloat(), height.toFloat())
+        val amount = style.drawingBlur.coerceIn(0f, 1f)
+        val sigma = amount * amount * MAX_DRAWING_BLUR * min(width, height)
+        if (sigma < 0.5f) return layer
+        // Как и фон: размываем уменьшенную копию и плавно растягиваем обратно.
+        val factor = max(1f, sigma / WORK_SIGMA)
+        val w = max(8, (width / factor).roundToInt())
+        val h = max(8, (height / factor).roundToInt())
+        val small = resize(layer, Rect(0, 0, width, height), w, h)
+        if (small !== layer) layer.recycle()
+        val pixels = IntArray(w * h)
+        small.getPixels(pixels, 0, w, 0, 0, w, h)
+        small.recycle()
+        ImageMath.boxBlurWithAlpha(pixels, w, h, ImageMath.boxRadius(sigma / factor))
+        var current = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        while (current.width * 2 < width && current.height * 2 < height) {
+            val next = Bitmap.createScaledBitmap(current, current.width * 2, current.height * 2, true)
+            if (next !== current) current.recycle()
+            current = next
+        }
+        val result = Bitmap.createScaledBitmap(current, width, height, true)
+        if (result !== current) current.recycle()
+        return result
     }
 
     /** Картинка на весь кадр: размытая и затемнённая настолько, насколько выбрано. */
@@ -376,7 +453,7 @@ class VideoCard(
     // ---------- Полоса длительности ----------
 
     /** Полоса с полосками и временем; перерисовывается каждый кадр. */
-    val strip: Bitmap = Bitmap.createBitmap(contentWidth + 2 * STRIP_PAD, stripHeight, Bitmap.Config.ARGB_8888)
+    val strip: Bitmap = Bitmap.createBitmap(contentWidth + 2 * STRIP_PAD, max(1, stripHeight), Bitmap.Config.ARGB_8888)
     private val stripCanvas = Canvas(strip)
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barRect = RectF()
@@ -399,6 +476,19 @@ class VideoCard(
     private val barGains: FloatArray? =
         if (style.gains == BandGains()) null else style.gains.forBars(frames.firstOrNull()?.size ?: DEFAULT_BARS, mirrored = true)
 
+    /** Высота полоски [i] с учётом силы по частотам. */
+    private fun levelOf(levels: FloatArray?, i: Int): Float {
+        val raw = levels?.getOrNull(i) ?: return 0f
+        val gain = barGains?.getOrNull(i) ?: return raw
+        return BandGains.apply(raw, gain)
+    }
+
+    private fun levelsAt(frame: Int): FloatArray? = when {
+        frames.isEmpty() -> null
+        loop -> frames[frame % frames.size]
+        else -> frames[frame.coerceIn(0, frames.size - 1)]
+    }
+
     private fun setBarPaint(played: Boolean) {
         val alpha = if (played) 255 else 89
         when (style.barsColor) {
@@ -412,7 +502,7 @@ class VideoCard(
             }
             BarsColor.GRADIENT -> {
                 barPaint.color = Color.WHITE
-                barPaint.shader = gradientShader
+                barPaint.shader = if (ringMode) ringShader else gradientShader
             }
         }
         barPaint.alpha = alpha
@@ -422,13 +512,18 @@ class VideoCard(
         val frame = frameAt(timeUs)
         if (frame == drawnStripFrame) return
         drawnStripFrame = frame
-        val levels = when {
-            frames.isEmpty() -> null
-            loop -> frames[frame % frames.size]
-            else -> frames[frame.coerceIn(0, frames.size - 1)]
-        }
+        val levels = levelsAt(frame)
         val canvas = stripCanvas
         strip.eraseColor(Color.TRANSPARENT)
+        if (ringMode) {
+            // Полоски — вокруг обложки; здесь только время.
+            if (style.showTime) {
+                timePaint.textAlign = Paint.Align.CENTER
+                val text = formatTime(timeUs / 1000) + "  /  " + formatTime(durationMs)
+                canvas.drawText(text, strip.width / 2f, timePaint.textSize + 4f, timePaint)
+            }
+            return
+        }
 
         val progress = if (durationMs > 0) (timeUs / 1000f / durationMs).coerceIn(0f, 1f) else 0f
         val left = STRIP_PAD.toFloat()
@@ -465,11 +560,7 @@ class VideoCard(
         val count = levels?.size ?: DEFAULT_BARS
         val step = contentWidth.toFloat() / count
         val center = barsHeight / 2f
-        fun level(i: Int): Float {
-            val raw = levels?.getOrNull(i) ?: return 0f
-            val gain = barGains?.getOrNull(i) ?: return raw
-            return BandGains.apply(raw, gain)
-        }
+        fun level(i: Int): Float = levelOf(levels, i)
         fun x(i: Int) = STRIP_PAD + i * step
 
         barPaint.style = Paint.Style.FILL
@@ -539,6 +630,150 @@ class VideoCard(
         barRect.set(left, center - thickness / 2, max(playedX, left + thickness), center + thickness / 2)
         canvas.drawRoundRect(barRect, thickness / 2, thickness / 2, barPaint)
         canvas.drawCircle(playedX, center, 14f, barPaint)
+    }
+
+    // ---------- Кольцо полосок вокруг круглой обложки ----------
+
+    /** Кольцо полосок (только в режиме [VideoStyle.ringBars]); перерисовывается каждый кадр. */
+    val ringLayer: Bitmap? = if (ringMode && blockSize > 0) Bitmap.createBitmap(blockSize, blockSize, Bitmap.Config.ARGB_8888) else null
+    private val ringCanvas: Canvas? = ringLayer?.let { Canvas(it) }
+    private var drawnRingFrame = -1
+    private val ringPath = Path()
+    private val sectorPath = Path()
+    private val ringOval = RectF()
+
+    /** Градиент по кругу (для цвета «Градиент»): начинается сверху. */
+    private val ringShader: Shader? = if (ringMode && style.barsColor == BarsColor.GRADIENT) {
+        val c = blockSize / 2f
+        SweepGradient(c, c, intArrayOf(accent, secondary, accent, secondary, accent), null).apply {
+            setLocalMatrix(android.graphics.Matrix().apply { setRotate(-90f, c, c) })
+        }
+    } else {
+        null
+    }
+
+    /** Середина кольца по вертикали (то же, что середина обложки). */
+    val ringCenterY: Float get() = coverRect.centerY()
+
+    /**
+     * Полоски кольцом: бас — сверху, высокие — снизу, слева и справа зеркально.
+     * Сыгранная часть (по часовой стрелке от верха) — яркая, остальное — полупрозрачное.
+     */
+    fun drawRing(timeUs: Long) {
+        val canvas = ringCanvas ?: return
+        val frame = frameAt(timeUs)
+        if (frame == drawnRingFrame) return
+        drawnRingFrame = frame
+        ringLayer?.eraseColor(Color.TRANSPARENT)
+        val levels = levelsAt(frame)
+        val c = blockSize / 2f
+        val inner = coverSize / 2f + coverSize * RING_GAP
+        val depth = coverSize * RING_DEPTH
+        val progress = if (durationMs > 0) (timeUs / 1000f / durationMs).coerceIn(0f, 1f) else 0f
+        val playedDegrees = progress * 360f
+        val phase = timeUs / 1_000_000f * 2f * PI.toFloat() * WAVE_SPEED
+
+        when (style.bars) {
+            BarsStyle.LINE -> {
+                val radius = inner + 6f
+                ringOval.set(c - radius, c - radius, c + radius, c + radius)
+                barPaint.style = Paint.Style.STROKE
+                barPaint.strokeWidth = 8f
+                barPaint.strokeCap = Paint.Cap.ROUND
+                setBarPaint(played = false)
+                canvas.drawCircle(c, c, radius, barPaint)
+                setBarPaint(played = true)
+                canvas.drawArc(ringOval, -90f, playedDegrees, false, barPaint)
+                barPaint.style = Paint.Style.FILL
+                val angle = Math.toRadians(playedDegrees.toDouble())
+                canvas.drawCircle(c + radius * sin(angle).toFloat(), c - radius * cos(angle).toFloat(), 14f, barPaint)
+            }
+            BarsStyle.WAVE -> {
+                ringPath.reset()
+                val steps = 720
+                for (k in 0..steps) {
+                    val a = k.toFloat() / steps
+                    val theta = a * 2f * PI.toFloat()
+                    val level = max(ringLevel(levels, a), 0.04f)
+                    val r = inner + depth / 2f + level * (depth / 2f - 4f) * sin(theta * RING_WAVES + phase)
+                    val x = c + r * sin(theta)
+                    val y = c - r * cos(theta)
+                    if (k == 0) ringPath.moveTo(x, y) else ringPath.lineTo(x, y)
+                }
+                ringPath.close()
+                barPaint.style = Paint.Style.STROKE
+                barPaint.strokeWidth = 4.5f
+                barPaint.strokeJoin = Paint.Join.ROUND
+                sectorPath.reset()
+                if (playedDegrees > 0f) {
+                    sectorPath.moveTo(c, c)
+                    ringOval.set(0f, 0f, blockSize.toFloat(), blockSize.toFloat())
+                    sectorPath.arcTo(ringOval, -90f, min(playedDegrees, 359.9f))
+                    sectorPath.close()
+                }
+                canvas.save()
+                canvas.clipOutPath(sectorPath)
+                setBarPaint(played = false)
+                canvas.drawPath(ringPath, barPaint)
+                canvas.restore()
+                canvas.save()
+                canvas.clipPath(sectorPath)
+                setBarPaint(played = true)
+                canvas.drawPath(ringPath, barPaint)
+                canvas.restore()
+                barPaint.style = Paint.Style.FILL
+            }
+            else -> {
+                val count = RING_BARS
+                val step = 2f * PI.toFloat() * inner / count
+                val thickness = when (style.bars) {
+                    BarsStyle.THIN -> max(3f, step * 0.28f)
+                    else -> step * 0.58f
+                }
+                for (j in 0 until count) {
+                    val a = (j + 0.5f) / count
+                    val theta = a * 2f * PI.toFloat()
+                    val dx = sin(theta)
+                    val dy = -cos(theta)
+                    val level = ringLevel(levels, a)
+                    setBarPaint(played = a * 360f <= playedDegrees)
+                    if (style.bars == BarsStyle.DOTS) {
+                        val r = min(thickness / 2f, 7f)
+                        val gap = r * 2.7f
+                        val maxDots = max(1, floor(depth / gap).toInt())
+                        val n = max(1, (level * maxDots).roundToInt())
+                        for (k in 0 until n) {
+                            val d = inner + r + k * gap
+                            canvas.drawCircle(c + dx * d, c + dy * d, r, barPaint)
+                        }
+                    } else {
+                        val length = MIN_BAR + level * (depth - MIN_BAR)
+                        barPaint.style = Paint.Style.STROKE
+                        barPaint.strokeWidth = thickness
+                        barPaint.strokeCap = Paint.Cap.ROUND
+                        val from = inner + thickness / 2f
+                        val to = inner + max(thickness / 2f, length - thickness / 2f)
+                        canvas.drawLine(c + dx * from, c + dy * from, c + dx * to, c + dy * to, barPaint)
+                        barPaint.style = Paint.Style.FILL
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Высота полоски кольца в доле круга [a] (0 — верх, по часовой стрелке). Полоски видео
+     * зеркальные (бас в середине), поэтому верх кольца — середина, низ — края; между — плавно.
+     */
+    private fun ringLevel(levels: FloatArray?, a: Float): Float {
+        val n = levels?.size ?: return 0f
+        if (n == 0) return 0f
+        val position = ((a * n + n / 2f) % n) - 0.5f
+        val i = floor(position).toInt()
+        val t = position - i
+        val first = levelOf(levels, Math.floorMod(i, n))
+        val second = levelOf(levels, Math.floorMod(i + 1, n))
+        return first + (second - first) * t
     }
 
     // ---------- Частицы и плёнка (слои в половину размера, растягиваются на кадр) ----------
@@ -703,8 +938,14 @@ class VideoCard(
             canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
             canvas.restore()
         }
-        drawStrip(timeUs)
-        canvas.drawBitmap(strip, (width - strip.width) / 2f, stripTop.toFloat(), layerPaint)
+        ringLayer?.let {
+            drawRing(timeUs)
+            canvas.drawBitmap(it, (width - it.width) / 2f, ringCenterY - it.height / 2f, layerPaint)
+        }
+        if (hasStrip) {
+            drawStrip(timeUs)
+            canvas.drawBitmap(strip, (width - strip.width) / 2f, stripTop.toFloat(), layerPaint)
+        }
         grain?.let {
             drawGrain(timeUs)
             canvas.drawBitmap(it, null, fullRect, layerPaint)
@@ -800,6 +1041,18 @@ class VideoCard(
         private const val GAP_TEXT = 72
 
         private const val STRIP_PAD = 20
+        private const val TIME_ROW = 48
+
+        /** Кольцо полосок: обложка + промежуток + полоски; доли размера обложки. */
+        private const val MAX_RING_BLOCK = 960
+        private const val RING_GAP = 0.05f
+        private const val RING_DEPTH = 0.2f
+        private const val RING_BARS = 96
+        /** Сколько «волн» по кругу у стиля «Волна». */
+        private const val RING_WAVES = 48
+
+        /** Самое сильное размытие рисунка (сигма) — доля меньшей стороны кадра. */
+        private const val MAX_DRAWING_BLUR = 0.04f
         private const val MIN_BAR = 10f
         private const val TIME_GAP = 26
 
@@ -856,7 +1109,7 @@ class VideoCard(
             return Color.HSVToColor(hsv)
         }
 
-        private fun shiftHue(color: Int, degrees: Float): Int {
+        fun shiftHue(color: Int, degrees: Float): Int {
             val hsv = FloatArray(3)
             Color.colorToHSV(color, hsv)
             if (hsv[1] < 0.1f) return color

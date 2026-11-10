@@ -9,7 +9,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,17 +37,21 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -49,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,13 +71,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.bogjot.music.MainViewModel
 import dev.bogjot.music.R
 import dev.bogjot.music.domain.BandGains
+import dev.bogjot.music.domain.Drawing
 import dev.bogjot.music.domain.ParticleKind
 import dev.bogjot.music.domain.PreviewMusic
 import dev.bogjot.music.domain.Spectrum
+import dev.bogjot.music.domain.Stroke
+import dev.bogjot.music.video.DrawingPainter
 import dev.bogjot.music.video.BackgroundKind
 import dev.bogjot.music.video.BarsColor
 import dev.bogjot.music.video.BarsStyle
 import dev.bogjot.music.video.CoverShape
+import dev.bogjot.music.video.GradientDirection
 import dev.bogjot.music.video.ParticleColor
 import dev.bogjot.music.video.ParticleSettings
 import dev.bogjot.music.video.VideoCard
@@ -114,11 +130,17 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     var backgroundVersion by remember { mutableIntStateOf(0) }
     var tab by remember { mutableStateOf(EditorTab.BACKGROUND) }
     var confirmReset by remember { mutableStateOf(false) }
+    var drawingOpen by remember { mutableStateOf(false) }
     var scene by remember { mutableStateOf<PreviewScene?>(null) }
     val music = remember { PreviewMusic.generate(PREVIEW_FPS, PREVIEW_BARS) }
     val scope = rememberCoroutineScope()
     val artwork = customCover ?: songArtwork
     val defaults = remember { VideoStyle() }
+    /** Цвета для фона и рисунка: сначала два цвета обложки, потом обычные. */
+    val swatches = remember(artwork) {
+        val accent = VideoCard.accentColor(artwork)
+        listOf(accent, VideoCard.shiftHue(accent, 48f)) + PALETTE
+    }
 
     LaunchedEffect(source.artworkUrl) {
         songArtwork = main.videoArtwork(source.artworkUrl)
@@ -167,206 +189,306 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     }
     val imageOnly = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(AppColors.Background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { AppIcon(R.drawable.ic_back, "Назад") }
-            Column(Modifier.weight(1f)) {
-                Text("Видео из песни", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "${source.artist} — ${source.title}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            TextButton(onClick = { confirmReset = true }) { Text("Сбросить всё", color = Color.White) }
-        }
-
-        LivePreview(
-            scene = scene,
-            durationMs = source.durationMs ?: DEFAULT_DURATION_MS,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(300.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            EditorTab.entries.forEach { t -> Pill(t.title, selected = tab == t) { tab = t } }
-        }
-
+    // В отдельном окне нет цвета текста по умолчанию — без Surface подписи были чёрными на чёрном.
+    Surface(color = AppColors.Background, contentColor = Color.White, modifier = Modifier.fillMaxSize()) {
         Column(
             Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 8.dp),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
         ) {
-            when (tab) {
-                EditorTab.BACKGROUND -> {
-                    Section("Формат") {
-                        VideoFormat.entries.forEach { f ->
-                            val label = when (f) {
-                                VideoFormat.VERTICAL -> "9:16 — для сторис"
-                                VideoFormat.SQUARE -> "1:1 — квадрат"
-                                VideoFormat.HORIZONTAL -> "16:9 — для YouTube"
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { AppIcon(R.drawable.ic_back, "Назад") }
+                Column(Modifier.weight(1f)) {
+                    Text("Видео из песни", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${source.artist} — ${source.title}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = { confirmReset = true }) { Text("Сбросить всё", color = Color.White) }
+            }
+
+            LivePreview(
+                scene = scene,
+                durationMs = source.durationMs ?: DEFAULT_DURATION_MS,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(300.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                EditorTab.entries.forEach { t -> Pill(t.title, selected = tab == t) { tab = t } }
+            }
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp),
+            ) {
+                when (tab) {
+                    EditorTab.BACKGROUND -> {
+                        Section("Формат") {
+                            VideoFormat.entries.forEach { f ->
+                                val label = when (f) {
+                                    VideoFormat.VERTICAL -> "9:16 — для сторис"
+                                    VideoFormat.SQUARE -> "1:1 — квадрат"
+                                    VideoFormat.HORIZONTAL -> "16:9 — для YouTube"
+                                }
+                                Pill(label, selected = style.format == f) { style = style.copy(format = f) }
                             }
-                            Pill(label, selected = style.format == f) { style = style.copy(format = f) }
                         }
-                    }
-                    Section("Фон") {
-                        BackgroundKind.entries.forEach { b ->
-                            Pill(b.title, selected = style.background == b) {
-                                if (b == BackgroundKind.CUSTOM && customBackground == null) {
-                                    backgroundPicker.launch(imageOnly)
-                                } else {
-                                    style = style.copy(background = b)
+                        Section("Фон") {
+                            BackgroundKind.entries.forEach { b ->
+                                Pill(b.title, selected = style.background == b) {
+                                    if (b == BackgroundKind.CUSTOM && customBackground == null) {
+                                        backgroundPicker.launch(imageOnly)
+                                    } else {
+                                        style = style.copy(background = b)
+                                    }
                                 }
                             }
-                        }
-                        if (style.background == BackgroundKind.CUSTOM) {
-                            Pill("Другая картинка…") { backgroundPicker.launch(imageOnly) }
-                        }
-                    }
-                    if (style.background.isImage) {
-                        SliderRow("Размытие", style.blur, percent(style.blur)) { style = style.copy(blur = it) }
-                        SliderRow("Затемнение", style.dim, percent(style.dim)) { style = style.copy(dim = it) }
-                    }
-                    Section("Цвет") {
-                        Pill("Чёрно-белый фон", selected = style.has(VideoEffect.BLACK_WHITE)) {
-                            style = style.toggle(VideoEffect.BLACK_WHITE)
-                        }
-                    }
-                    ResetButton("Сбросить фон") {
-                        style = style.copy(
-                            format = defaults.format,
-                            background = defaults.background,
-                            blur = defaults.blur,
-                            dim = defaults.dim,
-                            effects = style.effects.resetTo(defaults.effects, VideoEffect.BLACK_WHITE),
-                        )
-                    }
-                }
-
-                EditorTab.COVER -> {
-                    Section("Форма") {
-                        CoverShape.entries.forEach { c ->
-                            Pill(c.title, selected = style.cover == c) { style = style.copy(cover = c) }
-                        }
-                    }
-                    Section(
-                        "Картинка",
-                        hint = "Своя обложка — только для видео. В приложении у песни останется прежняя.",
-                    ) {
-                        Pill("Обложка песни", selected = customCover == null) { customCover = null }
-                        Pill(if (customCover == null) "Своя из Галереи…" else "Другая из Галереи…", selected = customCover != null) {
-                            coverPicker.launch(imageOnly)
-                        }
-                    }
-                    Section("Вокруг обложки") {
-                        Pill("Свечение", selected = style.has(VideoEffect.GLOW)) { style = style.toggle(VideoEffect.GLOW) }
-                    }
-                    Section("Показывать") {
-                        Pill("Название и исполнитель", selected = style.showText) { style = style.copy(showText = !style.showText) }
-                        Pill("Время", selected = style.showTime) { style = style.copy(showTime = !style.showTime) }
-                    }
-                    ResetButton("Сбросить обложку") {
-                        customCover = null
-                        style = style.copy(
-                            cover = defaults.cover,
-                            showText = defaults.showText,
-                            showTime = defaults.showTime,
-                            effects = style.effects.resetTo(defaults.effects, VideoEffect.GLOW),
-                        )
-                    }
-                }
-
-                EditorTab.BARS -> {
-                    Section("Вид") {
-                        BarsStyle.entries.forEach { b ->
-                            Pill(b.title, selected = style.bars == b) { style = style.copy(bars = b) }
-                        }
-                    }
-                    Section("Цвет") {
-                        BarsColor.entries.forEach { c ->
-                            Pill(c.title, selected = style.barsColor == c) { style = style.copy(barsColor = c) }
-                        }
-                    }
-                    Group(
-                        "Сила по частотам",
-                        hint = "Например, бас посильнее, а голос послабее. 100 % — как в песне, 0 % — эти полоски почти стоят.",
-                    )
-                    val g = style.gains
-                    GainRow("Бас", g.bass) { style = style.copy(gains = g.copy(bass = it)) }
-                    GainRow("Низкие (барабаны, гитара)", g.low) { style = style.copy(gains = g.copy(low = it)) }
-                    GainRow("Голос", g.voice) { style = style.copy(gains = g.copy(voice = it)) }
-                    GainRow("Высокие (тарелки)", g.high) { style = style.copy(gains = g.copy(high = it)) }
-                    ResetButton("Сбросить полоски") {
-                        style = style.copy(bars = defaults.bars, barsColor = defaults.barsColor, gains = defaults.gains)
-                    }
-                }
-
-                EditorTab.PARTICLES -> {
-                    val p = style.particles
-                    fun update(change: ParticleSettings) {
-                        style = style.copy(particles = change)
-                    }
-                    Section("Какие", hint = "Летают за обложкой, плавно, без вспышек.") {
-                        ParticleKind.entries.forEach { k ->
-                            Pill(k.title, selected = p.kind == k) { update(p.copy(kind = k)) }
-                        }
-                    }
-                    if (p.kind != ParticleKind.NONE) {
-                        SliderRow("Количество", p.amount, "${p.count} шт.") { update(p.copy(amount = it)) }
-                        SliderRow("Размер", p.size, percent(p.sizeScale)) { update(p.copy(size = snapMiddle(it))) }
-                        SliderRow("Скорость", p.speed, percent(p.speedScale)) { update(p.copy(speed = snapMiddle(it))) }
-                        Section("Цвет") {
-                            ParticleColor.entries.forEach { c ->
-                                Pill(c.title, selected = p.color == c) { update(p.copy(color = c)) }
+                            if (style.background == BackgroundKind.CUSTOM) {
+                                Pill("Другая картинка…") { backgroundPicker.launch(imageOnly) }
                             }
                         }
-                        Section("Бас") {
-                            Pill("Ускоряются на басах", selected = p.followBass) { update(p.copy(followBass = !p.followBass)) }
+                        when (style.background) {
+                            BackgroundKind.COLOR -> {
+                                Group("Цвет фона", hint = "Первые два — цвета обложки.")
+                                ColorRow(style.backgroundColor, swatches) { style = style.copy(backgroundColor = it) }
+                            }
+                            BackgroundKind.CUSTOM_GRADIENT -> {
+                                Group("Первый цвет", hint = "Первые два — цвета обложки.")
+                                ColorRow(style.gradientFrom, swatches) { style = style.copy(gradientFrom = it) }
+                                Group("Второй цвет")
+                                ColorRow(style.gradientTo, swatches) { style = style.copy(gradientTo = it) }
+                                Section("Направление") {
+                                    GradientDirection.entries.forEach { d ->
+                                        Pill(d.title, selected = style.gradientDirection == d) { style = style.copy(gradientDirection = d) }
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
+                        if (style.background.isImage) {
+                            SliderRow(
+                                "Размытие",
+                                style.blur,
+                                percent(style.blur),
+                                description = "Насколько размыта картинка фона: 0 % — чёткая.",
+                            ) { style = style.copy(blur = it) }
+                            SliderRow(
+                                "Затемнение",
+                                style.dim,
+                                percent(style.dim),
+                                description = "Чем темнее фон, тем лучше видно обложку, текст и полоски.",
+                            ) { style = style.copy(dim = it) }
+                        }
+                        Section("Рисунок", hint = "Нарисуйте пальцем поверх фона — потом рисунок можно размыть.") {
+                            Pill(if (style.drawing.isEmpty) "Нарисовать…" else "Дорисовать…") { drawingOpen = true }
+                            if (!style.drawing.isEmpty) {
+                                Pill("Стереть рисунок") { style = style.copy(drawing = Drawing()) }
+                            }
+                        }
+                        if (!style.drawing.isEmpty) {
+                            SliderRow(
+                                "Размытие рисунка",
+                                style.drawingBlur,
+                                percent(style.drawingBlur),
+                                description = "0 % — чёткие линии, больше — мягкое свечение.",
+                            ) { style = style.copy(drawingBlur = it) }
+                        }
+                        Section("Ещё") {
+                            Pill("Чёрно-белый фон", selected = style.has(VideoEffect.BLACK_WHITE)) {
+                                style = style.toggle(VideoEffect.BLACK_WHITE)
+                            }
+                        }
+                        ResetButton("Сбросить фон") {
+                            style = style.copy(
+                                format = defaults.format,
+                                background = defaults.background,
+                                blur = defaults.blur,
+                                dim = defaults.dim,
+                                backgroundColor = defaults.backgroundColor,
+                                gradientFrom = defaults.gradientFrom,
+                                gradientTo = defaults.gradientTo,
+                                gradientDirection = defaults.gradientDirection,
+                                drawing = defaults.drawing,
+                                drawingBlur = defaults.drawingBlur,
+                                effects = style.effects.resetTo(defaults.effects, VideoEffect.BLACK_WHITE),
+                            )
                         }
                     }
-                    ResetButton("Сбросить частицы") { update(defaults.particles) }
-                }
 
-                EditorTab.EFFECTS -> {
-                    val own = listOf(VideoEffect.VIGNETTE, VideoEffect.GRAIN, VideoEffect.DRIFT, VideoEffect.BREATH)
-                    Section("Эффекты", hint = "Можно выбрать несколько. Всё движется плавно, без тряски и вспышек.") {
-                        own.forEach { e ->
-                            Pill(e.title, selected = style.has(e)) { style = style.toggle(e) }
+                    EditorTab.COVER -> {
+                        Section("Форма") {
+                            CoverShape.entries.forEach { c ->
+                                Pill(c.title, selected = style.cover == c) { style = style.copy(cover = c) }
+                            }
+                        }
+                        Section(
+                            "Картинка",
+                            hint = "Своя обложка — только для видео. В приложении у песни останется прежняя.",
+                        ) {
+                            Pill("Обложка песни", selected = customCover == null) { customCover = null }
+                            Pill(if (customCover == null) "Своя из Галереи…" else "Другая из Галереи…", selected = customCover != null) {
+                                coverPicker.launch(imageOnly)
+                            }
+                        }
+                        if (style.roundCover) {
+                            Section("Вокруг обложки") {
+                                Pill("Полоски вокруг обложки", selected = style.barsAroundCover) {
+                                    style = style.copy(barsAroundCover = !style.barsAroundCover)
+                                }
+                                Pill("Свечение", selected = style.has(VideoEffect.GLOW)) { style = style.toggle(VideoEffect.GLOW) }
+                            }
+                        } else {
+                            Section("Вокруг обложки", hint = "Полоски вокруг обложки — для формы «Круг» или «Пластинка».") {
+                                Pill("Свечение", selected = style.has(VideoEffect.GLOW)) { style = style.toggle(VideoEffect.GLOW) }
+                            }
+                        }
+                        Section("Показывать") {
+                            Pill("Название и исполнитель", selected = style.showText) { style = style.copy(showText = !style.showText) }
+                            Pill("Время", selected = style.showTime) { style = style.copy(showTime = !style.showTime) }
+                        }
+                        ResetButton("Сбросить обложку") {
+                            customCover = null
+                            style = style.copy(
+                                cover = defaults.cover,
+                                barsAroundCover = defaults.barsAroundCover,
+                                showText = defaults.showText,
+                                showTime = defaults.showTime,
+                                effects = style.effects.resetTo(defaults.effects, VideoEffect.GLOW),
+                            )
                         }
                     }
-                    ResetButton("Сбросить эффекты") {
-                        style = style.copy(effects = style.effects.resetTo(defaults.effects, *own.toTypedArray()))
+
+                    EditorTab.BARS -> {
+                        Section(
+                            "Где",
+                            hint = if (style.roundCover) null else "«Вокруг обложки» — для формы обложки «Круг» или «Пластинка» (вкладка «Обложка»).",
+                        ) {
+                            Pill("Внизу", selected = !style.ringBars) { style = style.copy(barsAroundCover = false) }
+                            if (style.roundCover) {
+                                Pill("Вокруг обложки", selected = style.ringBars) { style = style.copy(barsAroundCover = true) }
+                            }
+                        }
+                        Section("Вид") {
+                            BarsStyle.entries.forEach { b ->
+                                Pill(b.title, selected = style.bars == b) { style = style.copy(bars = b) }
+                            }
+                        }
+                        Section("Цвет") {
+                            BarsColor.entries.forEach { c ->
+                                Pill(c.title, selected = style.barsColor == c) { style = style.copy(barsColor = c) }
+                            }
+                        }
+                        Group(
+                            "Сила по частотам",
+                            hint = "Например, бас посильнее, а голос послабее. 100 % — как в песне, 0 % — эти полоски почти стоят.",
+                        )
+                        val g = style.gains
+                        val where = if (style.ringBars) "сверху кольца" else "в середине"
+                        val edges = if (style.ringBars) "снизу кольца" else "по краям"
+                        GainRow("Бас", g.bass, "Бочка и низкий гул — полоски $where.") { style = style.copy(gains = g.copy(bass = it)) }
+                        GainRow("Низкие", g.low, "Барабаны, бас-гитара.") { style = style.copy(gains = g.copy(low = it)) }
+                        GainRow("Голос", g.voice, "Голос и основная мелодия.") { style = style.copy(gains = g.copy(voice = it)) }
+                        GainRow("Высокие", g.high, "Тарелки, «тс» и шипящие — полоски $edges.") { style = style.copy(gains = g.copy(high = it)) }
+                        ResetButton("Сбросить полоски") {
+                            style = style.copy(
+                                bars = defaults.bars,
+                                barsColor = defaults.barsColor,
+                                gains = defaults.gains,
+                                barsAroundCover = defaults.barsAroundCover,
+                            )
+                        }
+                    }
+
+                    EditorTab.PARTICLES -> {
+                        val p = style.particles
+                        fun update(change: ParticleSettings) {
+                            style = style.copy(particles = change)
+                        }
+                        Section("Какие", hint = "Летают за обложкой, плавно, без вспышек.") {
+                            ParticleKind.entries.forEach { k ->
+                                Pill(k.title, selected = p.kind == k) { update(p.copy(kind = k)) }
+                            }
+                        }
+                        if (p.kind != ParticleKind.NONE) {
+                            SliderRow("Количество", p.amount, "${p.count} шт.", description = "Сколько частиц на экране.") {
+                                update(p.copy(amount = it))
+                            }
+                            SliderRow("Размер", p.size, percent(p.sizeScale), description = "Насколько крупные частицы. 100 % — обычные.") {
+                                update(p.copy(size = snapMiddle(it)))
+                            }
+                            SliderRow("Скорость", p.speed, percent(p.speedScale), description = "Как быстро летят. 100 % — обычная.") {
+                                update(p.copy(speed = snapMiddle(it)))
+                            }
+                            Section("Цвет") {
+                                ParticleColor.entries.forEach { c ->
+                                    Pill(c.title, selected = p.color == c) { update(p.copy(color = c)) }
+                                }
+                            }
+                            Section("Бас") {
+                                Pill("Ускоряются на басах", selected = p.followBass) { update(p.copy(followBass = !p.followBass)) }
+                            }
+                        }
+                        ResetButton("Сбросить частицы") { update(defaults.particles) }
+                    }
+
+                    EditorTab.EFFECTS -> {
+                        val own = listOf(VideoEffect.VIGNETTE, VideoEffect.GRAIN, VideoEffect.DRIFT, VideoEffect.BREATH)
+                        Section("Эффекты", hint = "Можно выбрать несколько. Всё движется плавно, без тряски и вспышек.") {
+                            own.forEach { e ->
+                                Pill(e.title, selected = style.has(e)) { style = style.toggle(e) }
+                            }
+                        }
+                        ResetButton("Сбросить эффекты") {
+                            style = style.copy(effects = style.effects.resetTo(defaults.effects, *own.toTypedArray()))
+                        }
                     }
                 }
             }
-        }
 
-        Button(
-            onClick = { main.startVideo(source, style, customCover) },
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-            contentPadding = PaddingValues(vertical = 14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            Button(
+                onClick = { main.startVideo(source, style, customCover) },
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                contentPadding = PaddingValues(vertical = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text("Создать видео", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    if (drawingOpen) {
+        Dialog(
+            onDismissRequest = { drawingOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            Text("Создать видео", fontWeight = FontWeight.Bold)
+            DrawingScreen(
+                style = style,
+                artwork = artwork,
+                customBackground = customBackground,
+                coverLayer = scene?.takeIf { it.card.width == style.format.width && it.card.height == style.format.height }?.cardLayer,
+                swatches = swatches,
+                drawing = style.drawing,
+                onDrawingChange = { style = style.copy(drawing = it) },
+                onClose = { drawingOpen = false },
+            )
         }
     }
 
@@ -374,7 +496,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text("Сбросить все настройки?") },
-            text = { Text("Фон, обложка, полоски, частицы и эффекты вернутся к начальным.") },
+            text = { Text("Фон, рисунок, обложка, полоски, частицы и эффекты вернутся к начальным.") },
             confirmButton = {
                 TextButton(onClick = {
                     style = VideoStyle()
@@ -419,6 +541,7 @@ private fun Group(title: String, hint: String? = null) {
             title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
+            color = Color.White,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         if (hint != null) {
@@ -438,12 +561,23 @@ private fun SliderRow(
     value: Float,
     label: String,
     range: ClosedFloatingPointRange<Float> = 0f..1f,
+    description: String? = null,
     onChange: (Float) -> Unit,
 ) {
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
+    // Над каждым ползунком — что он делает и какое сейчас значение.
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = AppColors.TextSecondary)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        }
+        if (description != null) {
+            Text(description, style = MaterialTheme.typography.bodySmall, color = AppColors.TextSecondary)
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
@@ -460,8 +594,8 @@ private fun SliderRow(
 
 /** Сила полосок одной частоты: 0–200 %, возле 100 % «прилипает». */
 @Composable
-private fun GainRow(title: String, value: Float, onChange: (Float) -> Unit) {
-    SliderRow(title, value, percent(value), range = 0f..BandGains.MAX) { v ->
+private fun GainRow(title: String, value: Float, description: String, onChange: (Float) -> Unit) {
+    SliderRow(title, value, percent(value), range = 0f..BandGains.MAX, description = description) { v ->
         onChange(if (abs(v - 1f) < 0.06f) 1f else v)
     }
 }
@@ -490,6 +624,10 @@ private data class BackgroundKey(
     val blur: Float,
     val dim: Float,
     val blackWhite: Boolean,
+    val color: Int,
+    val gradient: Triple<Int, Int, GradientDirection>,
+    val drawing: Drawing,
+    val drawingBlur: Float,
     val artwork: Bitmap?,
     val custom: Bitmap?,
 )
@@ -502,6 +640,7 @@ private data class CardKey(
     val showText: Boolean,
     val showTime: Boolean,
     val line: Boolean,
+    val ring: Boolean,
     val artwork: Bitmap?,
 )
 
@@ -526,7 +665,9 @@ private fun buildScene(
         loop = true,
     )
     val backgroundKey = BackgroundKey(
-        style.format, style.background, style.blur, style.dim, style.has(VideoEffect.BLACK_WHITE), artwork, custom,
+        style.format, style.background, style.blur, style.dim, style.has(VideoEffect.BLACK_WHITE),
+        style.backgroundColor, Triple(style.gradientFrom, style.gradientTo, style.gradientDirection),
+        style.drawing, style.drawingBlur, artwork, custom,
     )
     val background = if (previous != null && previous.backgroundKey == backgroundKey) {
         previous.background
@@ -535,7 +676,7 @@ private fun buildScene(
     }
     val cardKey = CardKey(
         style.format, style.cover, style.has(VideoEffect.VIGNETTE), style.has(VideoEffect.GLOW),
-        style.showText, style.showTime, style.bars == BarsStyle.LINE, artwork,
+        style.showText, style.showTime, style.bars == BarsStyle.LINE, style.ringBars, artwork,
     )
     val cardLayer = if (previous != null && previous.cardKey == cardKey) {
         previous.cardLayer
@@ -544,6 +685,7 @@ private fun buildScene(
     }
     // Превью меньше кадра: с «мипмапами» уменьшенная картинка не рябит.
     card.strip.setHasMipMap(true)
+    card.ringLayer?.setHasMipMap(true)
     card.vinyl?.setHasMipMap(true)
     card.particles?.setHasMipMap(true)
     card.grain?.setHasMipMap(true)
@@ -587,6 +729,203 @@ private fun LivePreview(scene: PreviewScene?, durationMs: Long, modifier: Modifi
         }
     }
 }
+
+// ---------- Цвета и рисование ----------
+
+private val PALETTE = listOf(
+    0xFFFFFFFF, 0xFF0B0B0F, 0xFF1E1B4B, 0xFF312E81, 0xFF1D4ED8, 0xFF0EA5E9, 0xFF0F766E, 0xFF16A34A,
+    0xFF84CC16, 0xFFFACC15, 0xFFF97316, 0xFFDC2626, 0xFFDB2777, 0xFF9333EA, 0xFF7C3AED, 0xFF78350F,
+    0xFF6B7280,
+).map { it.toInt() }
+
+/** Кружки цветов; выбранный — с белой обводкой. */
+@Composable
+private fun ColorRow(selected: Int, colors: List<Int>, onPick: (Int) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        colors.forEach { c ->
+            val chosen = c == selected
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(c))
+                    .border(
+                        width = if (chosen) 3.dp else 1.dp,
+                        color = if (chosen) Color.White else Color.White.copy(alpha = 0.25f),
+                        shape = CircleShape,
+                    )
+                    .clickable { onPick(c) },
+            )
+        }
+    }
+}
+
+/**
+ * Рисование пальцем поверх фона. Каждая линия сразу попадает в настройки ([onDrawingChange]),
+ * так что закрыть экран можно как угодно — рисунок не потеряется.
+ */
+@Composable
+private fun DrawingScreen(
+    style: VideoStyle,
+    artwork: Bitmap?,
+    customBackground: Bitmap?,
+    coverLayer: Bitmap?,
+    swatches: List<Int>,
+    drawing: Drawing,
+    onDrawingChange: (Drawing) -> Unit,
+    onClose: () -> Unit,
+) {
+    val latestDrawing by rememberUpdatedState(drawing)
+    val latestOnChange by rememberUpdatedState(onDrawingChange)
+    var current by remember { mutableStateOf<Stroke?>(null) }
+    var color by remember { mutableIntStateOf(android.graphics.Color.WHITE) }
+    var thickness by remember { mutableFloatStateOf(0.35f) }
+    var neon by remember { mutableStateOf(true) }
+    val frameWidth = style.format.width
+    val frameHeight = style.format.height
+    // Фон без рисунка и без его размытия — чтобы рисовать по чёткому.
+    val base by produceState<Bitmap?>(null, style.format) {
+        val plain = style.copy(drawing = Drawing())
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                VideoCard(
+                    title = "",
+                    artist = "",
+                    artwork = artwork,
+                    customBackground = customBackground,
+                    style = plain,
+                    durationMs = 1000,
+                    frames = emptyList(),
+                    bass = FloatArray(0),
+                    fps = PREVIEW_FPS,
+                ).drawBackground().also { it.setHasMipMap(true) }
+            }.getOrNull()
+        }
+    }
+    val layerPaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
+    val coverPaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = 90 } }
+    val frameRect = remember(frameWidth, frameHeight) { android.graphics.Rect(0, 0, frameWidth, frameHeight) }
+
+    Surface(color = AppColors.Background, contentColor = Color.White, modifier = Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { AppIcon(R.drawable.ic_back, "Назад") }
+                Column(Modifier.weight(1f)) {
+                    Text("Рисунок на фоне", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text(
+                        "Рисуйте пальцем. Обложка и текст видны бледно — чтобы было понятно, где они будут.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary,
+                    )
+                }
+            }
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val ratio = frameWidth.toFloat() / frameHeight
+                val canvasModifier = if (ratio > maxWidth / maxHeight) {
+                    Modifier.width(maxWidth).height(maxWidth / ratio)
+                } else {
+                    Modifier.height(maxHeight).width(maxHeight * ratio)
+                }
+                Canvas(
+                    canvasModifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                down.consume()
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val brush = brushWidth(thickness)
+                                val strokeColor = color
+                                val glow = neon
+                                val already = latestDrawing.strokes.sumOf { it.pointCount }
+                                val points = ArrayList<Float>(256)
+                                var lastX = (down.position.x / w).coerceIn(0f, 1f)
+                                var lastY = (down.position.y / h).coerceIn(0f, 1f)
+                                points += lastX
+                                points += lastY
+                                current = Stroke(strokeColor, brush, glow, points.toFloatArray())
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    val x = (change.position.x / w).coerceIn(0f, 1f)
+                                    val y = (change.position.y / h).coerceIn(0f, 1f)
+                                    if (abs(x - lastX) + abs(y - lastY) > MIN_STEP && already + points.size / 2 < Drawing.MAX_POINTS) {
+                                        points += x
+                                        points += y
+                                        lastX = x
+                                        lastY = y
+                                        current = Stroke(strokeColor, brush, glow, points.toFloatArray())
+                                    }
+                                    change.consume()
+                                }
+                                current?.let { latestOnChange(latestDrawing + it) }
+                                current = null
+                            }
+                        },
+                ) {
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        native.save()
+                        native.scale(size.width / frameWidth, size.height / frameHeight)
+                        base?.let { native.drawBitmap(it, null, frameRect, layerPaint) }
+                        coverLayer?.let { native.drawBitmap(it, null, frameRect, coverPaint) }
+                        DrawingPainter.draw(native, drawing, frameWidth.toFloat(), frameHeight.toFloat(), current)
+                        native.restore()
+                    }
+                }
+            }
+            Group("Цвет кисти")
+            ColorRow(color, swatches) { color = it }
+            SliderRow("Толщина кисти", thickness, percent(thickness), description = "Насколько толстые линии.") { thickness = it }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Pill("Неон (свечение)", selected = neon) { neon = !neon }
+                Pill("Отменить линию") { onDrawingChange(drawing.undo()) }
+                Pill("Очистить всё") { onDrawingChange(Drawing()) }
+            }
+            Button(
+                onClick = onClose,
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                contentPadding = PaddingValues(vertical = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text("Готово", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Толщина кисти (доля меньшей стороны кадра) для ползунка 0..1. */
+private fun brushWidth(thickness: Float) = 0.004f + thickness * thickness * 0.06f
+
+/** Новую точку линии добавляем, только когда палец сдвинулся заметно (доля кадра). */
+private const val MIN_STEP = 0.004f
 
 private const val PREVIEW_FPS = 30
 private const val PREVIEW_BARS = 48

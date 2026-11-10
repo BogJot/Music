@@ -119,6 +119,52 @@ class VideoLookTest {
     }
 
     @Test
+    fun drawingSurvivesSavingAndUndo() {
+        val drawing = Drawing() +
+            Stroke(0xFFFF2E4D.toInt(), 0.012f, neon = false, points = floatArrayOf(0.1f, 0.2f, 0.15f, 0.25f, 0.3f, 0.4f)) +
+            Stroke(-1, 0.0001f, neon = true, points = floatArrayOf(0.5f, 0.5f))
+        val restored = Drawing.parse(drawing.serialize())
+        assertEquals(2, restored.strokes.size)
+        val first = restored.strokes[0]
+        assertEquals(0xFFFF2E4D.toInt(), first.color)
+        assertEquals(0.012f, first.width, 1e-7f)
+        assertEquals(false, first.neon)
+        assertArrayEquals(floatArrayOf(0.1f, 0.2f, 0.15f, 0.25f, 0.3f, 0.4f), first.points, 1e-7f)
+        assertEquals(3, first.pointCount)
+        assertEquals(true, restored.strokes[1].neon)
+        assertEquals(0.0001f, restored.strokes[1].width, 1e-9f)
+        assertEquals(1, restored.undo().strokes.size)
+        assertTrue(Drawing().isEmpty)
+        assertTrue(Drawing.parse("").isEmpty)
+        // Испорченные строки пропускаются, целые остаются.
+        val broken = Drawing.parse("мусор\n-1;0.01;0;0.1,0.2\n5;x;0;1,2\n7;0.01;1;0.1")
+        assertEquals(1, broken.strokes.size)
+    }
+
+    @Test
+    fun blurredDrawingHasSoftEdgesWithoutDarkRim() {
+        val w = 30
+        val h = 30
+        val red = 0xFFFF0000.toInt()
+        // Красная полоса на прозрачном.
+        val pixels = IntArray(w * h) { i -> if (i % w in 12..17) red else 0 }
+        ImageMath.boxBlurWithAlpha(pixels, w, h, ImageMath.boxRadius(3f))
+        val row = IntArray(w) { pixels[15 * w + it] }
+        // Прозрачность плавно растёт к середине полосы…
+        for (x in 1..14) assertTrue((row[x] ushr 24) >= (row[x - 1] ushr 24))
+        assertTrue((row[2] ushr 24) < 40)
+        assertTrue((row[15] ushr 24) > 150)
+        // …а цвет остаётся красным, а не темнеет к краям.
+        for (x in 0 until w) {
+            val a = row[x] ushr 24
+            if (a > 8) {
+                assertTrue("красный в точке $x", (row[x] shr 16 and 0xFF) > 240)
+                assertTrue((row[x] shr 8 and 0xFF) < 10)
+            }
+        }
+    }
+
+    @Test
     fun letterboxBarsAreTrimmed() {
         // 48×36 (4:3), видео 16:9 в середине: полосы по 4.5 строки сверху и снизу.
         val w = 48
