@@ -11,8 +11,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
 
-/** Полоски для каждого кадра видео и точная длительность звука. */
-class AudioAnalysis(val frames: List<FloatArray>, val durationMs: Long)
+/** Полоски и сила баса для каждого кадра видео, и точная длительность звука. */
+class AudioAnalysis(val frames: List<FloatArray>, val bass: FloatArray, val durationMs: Long)
 
 /**
  * Декодирует звук файла (m4a / webm — что угодно, что умеет телефон) и считает высоту
@@ -78,7 +78,7 @@ object AudioAnalyzer {
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         buffer.order(ByteOrder.LITTLE_ENDIAN)
-                        val a = analyzer ?: SpectrumAnalyzer(sampleRate, fps, bars).also { analyzer = it }
+                        val a = analyzer ?: SpectrumAnalyzer(sampleRate, fps, bars, mirrored = true).also { analyzer = it }
                         val count: Int
                         if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
                             val floats = buffer.asFloatBuffer()
@@ -108,7 +108,8 @@ object AudioAnalyzer {
             }
             val a = analyzer ?: throw IOException("не удалось прочитать звук")
             onProgress(1f)
-            return AudioAnalysis(a.finish(), samples * 1000 / sampleRate)
+            val spectrum = a.finish()
+            return AudioAnalysis(spectrum.bars, spectrum.bass, samples * 1000 / sampleRate)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

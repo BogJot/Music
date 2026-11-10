@@ -22,10 +22,13 @@ import kotlin.math.min
  *     обложка песни
  *     название
  *     исполнитель
- *     ▂▅▇▃▆▂▅  ← полоса длительности из полосок, которые прыгают в такт громкости;
- *     1:23 3:45   сыгранная часть — белая, остальное — полупрозрачное
+ *     ▂▅▇▃▆▂▅  ← полоса длительности из полосок, которые прыгают в такт музыке (басы — в
+ *     1:23 3:45   середине); сыгранная часть — белая, остальное — полупрозрачное
  *
- * [drawBackground] рисует неподвижную часть один раз, [drawStrip] — полосу для каждого кадра.
+ * Кадр собирается из трёх слоёв, чтобы картинка могла «качать» от баса:
+ * [drawBackground] — фон (размытая обложка), [drawCard] — обложка и подписи (прозрачный слой),
+ * [drawStrip] — полоса с полосками, своя для каждого кадра. На удар баса фон и карточка
+ * плавно увеличиваются ([backgroundScale], [cardScale]) — без вспышек и тряски.
  */
 class VideoCard(
     private val title: String,
@@ -33,6 +36,7 @@ class VideoCard(
     private val artwork: Bitmap?,
     private val durationMs: Long,
     private val frames: List<FloatArray>,
+    private val bass: FloatArray,
     private val fps: Int,
 ) {
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -68,23 +72,48 @@ class VideoCard(
     private val barRect = RectF()
     private var drawnFrame = -1
 
-    /** Неподвижная часть кадра: размытый фон, обложка, название, исполнитель. */
+    private fun frameAt(timeUs: Long): Int = (timeUs * fps / 1_000_000).toInt()
+
+    /** Сила баса в момент [timeUs] (0..1), между кадрами — плавно. */
+    private fun bassAt(timeUs: Long): Float {
+        if (bass.isEmpty()) return 0f
+        val position = (timeUs * fps / 1_000_000f).coerceIn(0f, bass.size - 1f)
+        val i = position.toInt()
+        val next = min(i + 1, bass.size - 1)
+        val value = bass[i] + (bass[next] - bass[i]) * (position - i)
+        // Сглаженный вход и выход: движение без рывков.
+        return value * value * (3f - 2f * value)
+    }
+
+    /** Во сколько раз увеличить фон в момент [timeUs] (не меньше 1 — без чёрных краёв). */
+    fun backgroundScale(timeUs: Long): Float = 1f + BACKGROUND_PULSE * bassAt(timeUs)
+
+    /** Во сколько раз увеличить карточку (обложка, подписи, полоски) в момент [timeUs]. */
+    fun cardScale(timeUs: Long): Float = 1f + CARD_PULSE * bassAt(timeUs)
+
+    /** Фон: размытая затемнённая обложка на весь кадр. */
     fun drawBackground(): Bitmap {
         val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
         if (artwork != null) {
             canvas.drawBitmap(blurred(artwork), null, Rect(0, 0, WIDTH, HEIGHT), paint)
-            canvas.drawColor(0x8C000000.toInt())
+            canvas.drawColor(0x99000000.toInt())
         } else {
             paint.shader = LinearGradient(
                 0f, 0f, 0f, HEIGHT.toFloat(),
                 0xFF2E2440.toInt(), 0xFF0B0B0F.toInt(), Shader.TileMode.CLAMP,
             )
             canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
-            paint.shader = null
         }
+        return bitmap
+    }
+
+    /** Карточка на прозрачном слое размером с кадр: обложка, название, исполнитель. */
+    fun drawCard(): Bitmap {
+        val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
         // Обложка с закруглёнными углами и мягкой тенью.
         val left = (WIDTH - COVER) / 2f
@@ -122,7 +151,7 @@ class VideoCard(
 
     /** Перерисовать полосу для момента [timeUs]. */
     fun drawStrip(timeUs: Long) {
-        val frame = if (frames.isEmpty()) 0 else (timeUs * fps / 1_000_000).toInt().coerceIn(0, frames.size - 1)
+        val frame = if (frames.isEmpty()) 0 else frameAt(timeUs).coerceIn(0, frames.size - 1)
         if (frame == drawnFrame) return
         drawnFrame = frame
         val levels = frames.getOrNull(frame)
@@ -180,16 +209,19 @@ class VideoCard(
         return Rect(x, y, x + side, y + side)
     }
 
-    /** Сильно размытая обложка на весь кадр: уменьшаем до крошечной и растягиваем обратно. */
+    /**
+     * Размытая обложка на весь кадр: уменьшаем до крошечной и в несколько шагов растягиваем
+     * обратно. Размытие умеренное — пятна цвета остаются видны, поэтому заметно, как фон
+     * «дышит» на басах.
+     */
     private fun blurred(bitmap: Bitmap): Bitmap {
         val crop = centerCrop(bitmap)
         // Берём середину обложки с пропорциями кадра.
         val w = crop.width() * WIDTH / HEIGHT
         val source = Rect(crop.centerX() - w / 2, crop.top, crop.centerX() + w / 2, crop.bottom)
-        var current = Bitmap.createBitmap(9, 16, Bitmap.Config.ARGB_8888)
-        Canvas(current).drawBitmap(bitmap, source, Rect(0, 0, 9, 16), Paint(Paint.FILTER_BITMAP_FLAG))
-        // Несколько шагов увеличения — получается мягче, чем один.
-        for ((w2, h2) in listOf(36 to 64, 135 to 240)) {
+        var current = Bitmap.createBitmap(27, 48, Bitmap.Config.ARGB_8888)
+        Canvas(current).drawBitmap(bitmap, source, Rect(0, 0, 27, 48), Paint(Paint.FILTER_BITMAP_FLAG))
+        for ((w2, h2) in listOf(54 to 96, 135 to 240, 405 to 720)) {
             current = Bitmap.createScaledBitmap(current, w2, h2, true)
         }
         return current
@@ -199,6 +231,10 @@ class VideoCard(
         const val WIDTH = 1080
         const val HEIGHT = 1920
 
+        /** На сколько удар баса увеличивает фон и карточку (доля размера). */
+        private const val BACKGROUND_PULSE = 0.14f
+        private const val CARD_PULSE = 0.055f
+
         private const val COVER = 720
         private const val CORNER = 36f
         private const val SIDE = 80
@@ -207,7 +243,7 @@ class VideoCard(
         private const val GAP_ARTIST = 80
 
         private const val BARS_SIDE = 100
-        private const val BARS_HEIGHT = 170
+        private const val BARS_HEIGHT = 220
         private const val MIN_BAR = 10f
         private const val TIME_GAP = 26
         private const val STRIP_HEIGHT = BARS_HEIGHT + TIME_GAP + 48

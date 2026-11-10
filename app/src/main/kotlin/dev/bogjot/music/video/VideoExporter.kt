@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -13,6 +14,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.common.OverlaySettings
 import androidx.media3.effect.StaticOverlaySettings
@@ -58,8 +60,8 @@ data class VideoSource(
 
 /**
  * «Сохранить как видео»: вертикальное видео со звуком песни, обложкой, названием, исполнителем
- * и полосой длительности из прыгающих в такт полосок. Готовое видео попадает в Галерею
- * (папка Movies/Music).
+ * и полосой длительности из прыгающих в такт полосок; на басах картинка плавно «качает».
+ * Готовое видео попадает в Галерею (папка Movies/Music).
  *
  * Шаги: звук (скачанный файл или временная загрузка) → разбор громкости по кадрам →
  * сборка видео через Media3 Transformer (картинка + полоса поверх + звук) → в Галерею.
@@ -142,8 +144,10 @@ class VideoExporter(
         if (analysis.durationMs <= 0 || analysis.frames.isEmpty()) throw IOException("в файле нет звука")
         val artwork = withContext(Dispatchers.IO) { loadArtwork(source.artworkUrl) }
 
-        // 3. Неподвижная часть кадра — картинкой.
-        val card = VideoCard(source.title, source.artist, artwork, analysis.durationMs, analysis.frames, FPS)
+        // 3. Фон — картинкой; карточка и полоски лягут поверх отдельными слоями.
+        val card = VideoCard(
+            source.title, source.artist, artwork, analysis.durationMs, analysis.frames, analysis.bass, FPS,
+        )
         val background = File(dir, "background.png")
         withContext(Dispatchers.Default) {
             val bitmap = card.drawBackground()
@@ -171,18 +175,40 @@ class VideoExporter(
         output: File,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
-        // Полоса с полосками поверх картинки — своя для каждого кадра.
+        // На удар баса всё плавно увеличивается: фон — заметно, карточка с полосками — чуть-чуть.
+        val backgroundPulse = MatrixTransformation { timeUs ->
+            val scale = card.backgroundScale(timeUs)
+            Matrix().apply { setScale(scale, scale) }
+        }
+
+        // Обложка и подписи: слой размером с кадр, увеличивается от центра.
+        val cardBitmap = withContext(Dispatchers.Default) { card.drawCard() }
+        val cardOverlay = object : BitmapOverlay() {
+            override fun getBitmap(presentationTimeUs: Long): Bitmap = cardBitmap
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                val scale = card.cardScale(presentationTimeUs)
+                return StaticOverlaySettings.Builder().setScale(scale, scale).build()
+            }
+        }
+
+        // Полоса с полосками — своя для каждого кадра; увеличивается вместе с карточкой
+        // (от центра кадра, поэтому сдвигается и её место).
         val stripCenter = card.stripTop + card.strip.height / 2f
-        val settings = StaticOverlaySettings.Builder()
-            .setBackgroundFrameAnchor(0f, 1f - 2f * stripCenter / VideoCard.HEIGHT)
-            .build()
-        val overlay = object : BitmapOverlay() {
+        val stripY = 1f - 2f * stripCenter / VideoCard.HEIGHT
+        val stripOverlay = object : BitmapOverlay() {
             override fun getBitmap(presentationTimeUs: Long): Bitmap {
                 card.drawStrip(presentationTimeUs)
                 return card.strip
             }
 
-            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                val scale = card.cardScale(presentationTimeUs)
+                return StaticOverlaySettings.Builder()
+                    .setScale(scale, scale)
+                    .setBackgroundFrameAnchor(0f, (stripY * scale).coerceIn(-1f, 1f))
+                    .build()
+            }
         }
 
         val picture = MediaItem.Builder()
@@ -192,7 +218,9 @@ class VideoExporter(
             .build()
         val video = EditedMediaItem.Builder(picture)
             .setFrameRate(FPS)
-            .setEffects(Effects(listOf(), listOf(OverlayEffect(listOf(overlay)))))
+            .setEffects(
+                Effects(listOf(), listOf(backgroundPulse, OverlayEffect(listOf(cardOverlay, stripOverlay)))),
+            )
             .build()
         val sound = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio)))
             .setRemoveVideo(true)
@@ -284,7 +312,8 @@ class VideoExporter(
     }
 
     private companion object {
-        const val FPS = 30
+        /** 60 кадров в секунду — движение от баса выглядит плавным. */
+        const val FPS = 60
         const val BARS = 48
 
         /** Доли общей полоски прогресса: загрузка звука и разбор громкости. */

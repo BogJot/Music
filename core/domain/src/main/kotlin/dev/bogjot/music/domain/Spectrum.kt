@@ -2,20 +2,34 @@ package dev.bogjot.music.domain
 
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Полоски для видео: для каждого кадра — высота каждой полоски (0..1).
+ * Результат разбора песни для видео: для каждого кадра — высота каждой полоски (0..1)
+ * и сила баса (0..1; плавный «удар» на каждую бочку).
+ */
+class Spectrum(val bars: List<FloatArray>, val bass: FloatArray)
+
+/**
+ * Полоски и бас для видео.
  *
- * Звук режется на окна по кадрам видео; для окна считается спектр (FFT), полоски — частотные
- * полосы от низких к высоким. Чем громче звук в полосе, тем выше полоска. Громкость приводится
- * к общей шкале по всей песне, поэтому тихие и громкие записи выглядят одинаково живо.
+ * Звук режется на окна по кадрам видео; для окна считается спектр (FFT). Полоски — частотные
+ * полосы; чем громче звук в полосе, тем выше полоска. Каждая полоса приводится к своей шкале
+ * по всей песне, поэтому двигаются все полоски, а не только басовые.
+ *
+ * Бас (40–150 Гц) считается отдельно: резкий рост громкости даёт «удар», который быстро
+ * нарастает и плавно спадает. Удар подбрасывает полоски (сильнее всего — басовые) и
+ * отдаётся в [Spectrum.bass] — по нему видео «качает» картинку.
+ *
+ * [mirrored] — басы в середине, высокие по краям (зеркально); иначе слева направо.
  *
  * Использование: [push] — моно-сэмплы по мере декодирования, в конце [finish].
  */
@@ -24,11 +38,15 @@ class SpectrumAnalyzer(
     private val fps: Int,
     private val bars: Int,
     private val fftSize: Int = 2048,
+    private val mirrored: Boolean = false,
 ) {
     init {
         require(fftSize > 0 && fftSize and (fftSize - 1) == 0) { "fftSize должен быть степенью двойки" }
         require(sampleRate > 0 && fps > 0 && bars > 0)
     }
+
+    /** Сколько разных частотных полос (в зеркальном режиме каждая рисуется дважды). */
+    private val bands = if (mirrored) (bars + 1) / 2 else bars
 
     /** Последние [fftSize] сэмплов (кольцевой буфер). */
     private val ring = FloatArray(fftSize)
@@ -44,24 +62,29 @@ class SpectrumAnalyzer(
     private val im = FloatArray(fftSize)
 
     /** Границы полос в номерах FFT-корзин: полоса b — корзины [edges[b], edges[b+1]). */
-    private val edges = IntArray(bars + 1).also { e ->
+    private val edges = IntArray(bands + 1).also { e ->
         val binHz = sampleRate.toDouble() / fftSize
         val top = min(MAX_HZ, sampleRate / 2.0 * 0.95)
-        for (b in 0..bars) {
-            val hz = MIN_HZ * (top / MIN_HZ).pow(b.toDouble() / bars)
-            e[b] = (hz / binHz).toInt().coerceIn(1, fftSize / 2 - 1)
+        for (b in 0..bands) {
+            val hz = MIN_HZ * (top / MIN_HZ).pow(b.toDouble() / bands)
+            e[b] = (hz / binHz).roundToInt().coerceIn(1, fftSize / 2 - 1)
         }
-        for (b in 1..bars) if (e[b] <= e[b - 1]) e[b] = min(e[b - 1] + 1, fftSize / 2)
+        for (b in 1..bands) if (e[b] <= e[b - 1]) e[b] = min(e[b - 1] + 1, fftSize / 2)
     }
 
     /** Поправка на то, что в музыке высокие частоты тише: +3 дБ на октаву от 200 Гц. */
-    private val tiltDb = FloatArray(bars) { b ->
+    private val tiltDb = FloatArray(bands) { b ->
         val centerHz = (edges[b] + edges[b + 1]) / 2.0 * sampleRate / fftSize
         (3.0 * ln(max(centerHz, 200.0) / 200.0) / ln(2.0)).toFloat()
     }
 
-    /** Сырые уровни в дБ: кадр за кадром по [bars] значений. */
+    /** Корзины баса: [bassFrom, bassTo). */
+    private val bassFrom = (BASS_MIN_HZ * fftSize / sampleRate).roundToInt().coerceAtLeast(1)
+    private val bassTo = max((BASS_MAX_HZ * fftSize / sampleRate).roundToInt(), bassFrom + 1)
+
+    /** Сырые уровни в дБ: кадр за кадром по [bands] значений, и бас. */
     private val levels = ArrayList<FloatArray>()
+    private val bassLevels = ArrayList<Float>()
 
     fun push(mono: FloatArray, count: Int = mono.size) {
         for (i in 0 until count) {
@@ -71,16 +94,18 @@ class SpectrumAnalyzer(
         }
     }
 
-    /** Все кадры (по [bars] значений 0..1). Кадров столько, сколько длится звук × fps. */
-    fun finish(): List<FloatArray> {
-        val frames = (written * fps + sampleRate - 1) / sampleRate
+    /** Все кадры: их столько, сколько длится звук × fps. */
+    fun finish(): Spectrum {
+        val frames = ((written * fps + sampleRate - 1) / sampleRate).toInt()
         while (nextFrame < frames) {
             // Хвост: дополняем тишиной до конца окна последних кадров.
             ring[(written % fftSize).toInt()] = 0f
             written++
             if (written == nextEnd) analyzeFrame()
         }
-        return normalize(levels.subList(0, frames.toInt().coerceAtMost(levels.size)))
+        val count = min(frames, levels.size)
+        val bass = bassEnvelope(count)
+        return Spectrum(shapeBars(count, bass), bass)
     }
 
     private fun windowEnd(frame: Long): Long = frame * sampleRate / fps + fftSize / 2
@@ -95,52 +120,145 @@ class SpectrumAnalyzer(
             im[i] = 0f
         }
         Fft.transform(re, im)
-        val out = FloatArray(bars)
-        for (b in 0 until bars) {
+        val out = FloatArray(bands)
+        for (b in 0 until bands) {
             var peak = 0f
             for (k in edges[b] until max(edges[b + 1], edges[b] + 1)) {
                 val m = re[k] * re[k] + im[k] * im[k]
                 if (m > peak) peak = m
             }
             // Синус с полной громкостью даёт 0 дБ.
-            val amplitude = 2f * sqrt(peak) / windowSum
-            out[b] = (20 * log10(max(amplitude, 1e-9f).toDouble())).toFloat() + tiltDb[b]
+            out[b] = db(2f * sqrt(peak) / windowSum) + tiltDb[b]
         }
         levels += out
+
+        var power = 0f
+        for (k in bassFrom until bassTo) power += re[k] * re[k] + im[k] * im[k]
+        bassLevels += db(2f * sqrt(power) / windowSum)
+
         nextFrame++
         nextEnd = windowEnd(nextFrame)
     }
 
-    /** Приводим к 0..1: верх — почти самый громкий момент песни, низ — на [RANGE_DB] тише. */
-    private fun normalize(frames: List<FloatArray>): List<FloatArray> {
-        if (frames.isEmpty()) return emptyList()
-        val all = FloatArray(frames.size * bars)
-        frames.forEachIndexed { f, v -> v.copyInto(all, f * bars) }
-        all.sort()
-        val top = max(all[((all.size - 1) * 0.995).toInt()], SILENCE_DB + RANGE_DB)
-        val floor = top - RANGE_DB
-        val result = ArrayList<FloatArray>(frames.size)
-        var prev = FloatArray(bars)
-        for (v in frames) {
-            val next = FloatArray(bars) { b ->
-                val target = ((v[b] - floor) / RANGE_DB).coerceIn(0f, 1f)
-                // Быстро вверх, плавно вниз — как у настоящих индикаторов.
-                if (target >= prev[b]) prev[b] + (target - prev[b]) * ATTACK else max(target, prev[b] - FALL_PER_SECOND / fps)
-            }
-            result += next
-            prev = next
+    private fun db(amplitude: Float): Float = (20 * log10(max(amplitude, 1e-9f).toDouble())).toFloat()
+
+    /** Коэффициент сглаживания за один кадр для постоянной времени [tauMs]. */
+    private fun smoothing(tauMs: Float): Float = 1f - exp(-1000f / fps / tauMs)
+
+    /**
+     * Сила баса по кадрам (0..1). «Удар» — насколько бас громче, чем был последние ~0,35 с;
+     * ровный гул даёт лишь небольшую постоянную добавку. Нарастает быстро, спадает плавно.
+     */
+    private fun bassEnvelope(count: Int): FloatArray {
+        val result = FloatArray(count)
+        if (count == 0) return result
+        val top = percentile(FloatArray(count) { bassLevels[it] }, 0.98f)
+        if (top < BASS_SILENCE_DB) return result
+        val raw = FloatArray(count) { ((bassLevels[it] - (top - BASS_RANGE_DB)) / BASS_RANGE_DB).coerceIn(0f, 1f) }
+
+        val history = max(1, (fps * BASS_HISTORY_MS / 1000f).roundToInt())
+        val attack = smoothing(BASS_ATTACK_MS)
+        val release = smoothing(BASS_RELEASE_MS)
+        var sum = 0f
+        var value = 0f
+        for (f in 0 until count) {
+            val mean = if (f == 0) 0f else sum / min(f, history)
+            val punch = ((raw[f] - mean) * BASS_PUNCH).coerceIn(0f, 1f) * raw[f]
+            val target = max(punch, raw[f] * BASS_SUSTAIN)
+            value += (target - value) * if (target > value) attack else release
+            result[f] = value
+            sum += raw[f]
+            if (f >= history) sum -= raw[f - history]
         }
         return result
     }
 
+    /** Высоты полосок по кадрам (0..1), уже в том порядке, в котором их рисовать. */
+    private fun shapeBars(count: Int, bass: FloatArray): List<FloatArray> {
+        if (count == 0) return emptyList()
+        // Шкала каждой полосы — по её собственным громким моментам, но не больше чем на
+        // BAND_BOOST_DB выше общей (иначе шум в пустых полосах раздуется на всю высоту).
+        val all = FloatArray(count * bands)
+        for (f in 0 until count) levels[f].copyInto(all, f * bands)
+        val globalTop = max(percentile(all, 0.995f), SILENCE_DB + RANGE_DB)
+        val column = FloatArray(count)
+        val tops = FloatArray(bands)
+        // Низ шкалы — тихие моменты этой же полосы: у плотной, «пережатой» музыки громкость
+        // гуляет всего на 10–15 дБ, и без этого полоски стояли бы высокой стеной.
+        val floors = FloatArray(bands)
+        for (b in 0 until bands) {
+            for (f in 0 until count) column[f] = levels[f][b]
+            tops[b] = max(percentile(column, 0.99f), globalTop - BAND_BOOST_DB)
+            floors[b] = percentile(column, 0.2f).coerceIn(tops[b] - RANGE_DB, tops[b] - MIN_RANGE_DB)
+        }
+        /** Насколько удар баса подбрасывает полосу: басовые — сильно, высокие — чуть-чуть. */
+        val bassWeight = FloatArray(bands) { b ->
+            (1f - b.toFloat() / max(1, bands - 1)).pow(1.5f)
+        }
+
+        val attack = smoothing(BAR_ATTACK_MS)
+        val release = smoothing(BAR_RELEASE_MS)
+        val smooth = FloatArray(bands)
+        val shaped = FloatArray(bands)
+        val result = ArrayList<FloatArray>(count)
+        for (f in 0 until count) {
+            val kick = bass[f]
+            for (b in 0 until bands) {
+                val level = ((levels[f][b] - floors[b]) / (tops[b] - floors[b])).coerceIn(0f, 1f).pow(CONTRAST)
+                // Быстро вверх, плавно вниз.
+                smooth[b] += (level - smooth[b]) * if (level > smooth[b]) attack else release
+                shaped[b] = (smooth[b] * (1f - KICK_SHARE + KICK_SHARE * kick) + KICK_LIFT * kick * bassWeight[b])
+                    .coerceIn(0f, 1f)
+            }
+            result += FloatArray(bars) { i ->
+                val b = bandOf(i)
+                // Соседние полоски слегка тянут друг друга — силуэт получается плавной волной.
+                val left = shaped[max(b - 1, 0)]
+                val right = shaped[min(b + 1, bands - 1)]
+                0.6f * shaped[b] + 0.2f * left + 0.2f * right
+            }
+        }
+        return result
+    }
+
+    /** Какая частотная полоса рисуется в полоске [bar]. */
+    private fun bandOf(bar: Int): Int {
+        if (!mirrored) return bar
+        val half = bars / 2
+        return if (bar < half) half - 1 - bar else (bar - half).coerceAtMost(bands - 1)
+    }
+
+    private fun percentile(values: FloatArray, share: Float): Float {
+        val sorted = values.copyOf()
+        sorted.sort()
+        return sorted[((sorted.size - 1) * share).toInt()]
+    }
+
     private companion object {
-        const val MIN_HZ = 50.0
-        const val MAX_HZ = 14_000.0
-        const val RANGE_DB = 42f
+        const val MIN_HZ = 40.0
+        const val MAX_HZ = 12_000.0
+        const val RANGE_DB = 30f
+        const val MIN_RANGE_DB = 9f
         /** Ниже этого — тишина: тихая запись не растягивается на всю высоту. */
         const val SILENCE_DB = -90f
-        const val ATTACK = 0.75f
-        const val FALL_PER_SECOND = 2.2f
+        const val BAND_BOOST_DB = 14f
+        /** Больше 1 — тихое ниже, громкое выше: полоски «прыгают», а не стоят стеной. */
+        const val CONTRAST = 1.4f
+        const val BAR_ATTACK_MS = 18f
+        const val BAR_RELEASE_MS = 110f
+        /** Какая часть высоты полоски зависит от баса и на сколько удар её подбрасывает. */
+        const val KICK_SHARE = 0.45f
+        const val KICK_LIFT = 0.45f
+
+        const val BASS_MIN_HZ = 40f
+        const val BASS_MAX_HZ = 150f
+        const val BASS_RANGE_DB = 24f
+        const val BASS_SILENCE_DB = -60f
+        const val BASS_HISTORY_MS = 350f
+        const val BASS_PUNCH = 2.5f
+        const val BASS_SUSTAIN = 0.3f
+        const val BASS_ATTACK_MS = 35f
+        const val BASS_RELEASE_MS = 240f
     }
 }
 
