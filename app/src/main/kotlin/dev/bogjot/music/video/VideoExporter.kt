@@ -246,7 +246,7 @@ class VideoExporter(
     private fun loadArtwork(url: String?): Bitmap? {
         if (url.isNullOrBlank()) return null
         return runCatching {
-            client.newCall(Request.Builder().url(ArtworkUrl.sized(url, ArtworkUrl.LARGE)).build()).execute().use { r ->
+            client.newCall(Request.Builder().url(ArtworkUrl.sized(url, ArtworkUrl.LARGE) ?: url).build()).execute().use { r ->
                 if (!r.isSuccessful) return null
                 val bytes = r.body?.bytes() ?: return null
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
