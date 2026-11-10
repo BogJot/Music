@@ -427,6 +427,20 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill(c.title, selected = style.barsColor == c) { style = style.copy(barsColor = c) }
                             }
                         }
+                        if (style.ringBars) {
+                            SliderRow(
+                                "Сила",
+                                style.barsStrength,
+                                "×%.1f".format(java.util.Locale.US, dev.bogjot.music.domain.ParticleField.scaleFor(style.barsStrength, 4f)).replace('.', ','),
+                                description = "Как далеко полоски выходят из круга на громких местах. Середина — как раньше",
+                            ) { style = style.copy(barsStrength = it) }
+                        }
+                        SliderRow(
+                            "Скорость",
+                            style.barsSpeed,
+                            if (style.barsSpeed >= 0.99f) "мгновенно" else percent(style.barsSpeed),
+                            description = "Как быстро полоски отвечают на музыку. Вправо до конца — сразу, резкими ударами; влево — плавно и медленно",
+                        ) { style = style.copy(barsSpeed = it) }
                         Group(
                             "Сила по частотам",
                             hint = "Например, бас посильнее, а голос послабее. 100 % — как в песне, 0 % — эти полоски почти стоят.",
@@ -444,6 +458,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 barsColor = defaults.barsColor,
                                 gains = defaults.gains,
                                 barsAroundCover = defaults.barsAroundCover,
+                                barsStrength = defaults.barsStrength,
+                                barsSpeed = defaults.barsSpeed,
                             )
                         }
                     }

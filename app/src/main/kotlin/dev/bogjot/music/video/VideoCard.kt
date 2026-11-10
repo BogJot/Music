@@ -573,9 +573,31 @@ class VideoCard(
     }
 
     private fun levelsAt(frame: Int): FloatArray? = when {
-        frames.isEmpty() -> null
-        loop -> frames[frame % frames.size]
-        else -> frames[frame.coerceIn(0, frames.size - 1)]
+        barFrames.isEmpty() -> null
+        loop -> barFrames[frame % barFrames.size]
+        else -> barFrames[frame.coerceIn(0, barFrames.size - 1)]
+    }
+
+    /** Полоски с учётом «Скорости»: на максимуме — как есть, ниже — плавнее (быстро растут, медленно опускаются). */
+    private val barFrames: List<FloatArray> = if (style.barsSpeed >= 0.99f || frames.isEmpty()) {
+        frames
+    } else {
+        val slowness = (1f - style.barsSpeed.coerceIn(0f, 1f))
+        val releaseMs = 700f * slowness * slowness + 20f
+        val attackMs = releaseMs / 4f
+        val up = 1f - exp(-1000f / fps / attackMs)
+        val down = 1f - exp(-1000f / fps / releaseMs)
+        val v = FloatArray(frames[0].size)
+        frames.map { f ->
+            FloatArray(f.size) { i ->
+                if (i < v.size) {
+                    v[i] += (f[i] - v[i]) * if (f[i] > v[i]) up else down
+                    v[i]
+                } else {
+                    f[i]
+                }
+            }
+        }
     }
 
     private fun setBarPaint(played: Boolean) {
@@ -724,7 +746,9 @@ class VideoCard(
     // ---------- Кольцо полосок вокруг круглой обложки ----------
 
     /** Кольцо полосок (только в режиме [VideoStyle.ringBars]); перерисовывается каждый кадр. */
-    val ringLayer: Bitmap? = if (ringMode && blockSize > 0) Bitmap.createBitmap(blockSize, blockSize, Bitmap.Config.ARGB_8888) else null
+    /** Слой кольца больше самого блока — чтобы сильные полоски могли выходить далеко (раскладка та же). */
+    private val ringSide: Int = if (ringMode && blockSize > 0) max(blockSize, min(width, height)) else 0
+    val ringLayer: Bitmap? = if (ringSide > 0) Bitmap.createBitmap(ringSide, ringSide, Bitmap.Config.ARGB_8888) else null
     private val ringCanvas: Canvas? = ringLayer?.let { Canvas(it) }
     private var drawnRingFrame = -1
     private val ringPath = Path()
@@ -733,7 +757,7 @@ class VideoCard(
 
     /** Градиент по кругу (для цвета «Градиент»): начинается сверху. */
     private val ringShader: Shader? = if (ringMode && style.barsColor == BarsColor.GRADIENT) {
-        val c = blockSize / 2f
+        val c = ringSide / 2f
         SweepGradient(c, c, intArrayOf(accent, secondary, accent, secondary, accent), null).apply {
             setLocalMatrix(android.graphics.Matrix().apply { setRotate(-90f, c, c) })
         }
@@ -755,9 +779,9 @@ class VideoCard(
         drawnRingFrame = frame
         ringLayer?.eraseColor(Color.TRANSPARENT)
         val levels = levelsAt(frame)
-        val c = blockSize / 2f
+        val c = ringSide / 2f
         val inner = coverSize / 2f + coverSize * RING_GAP
-        val depth = coverSize * RING_DEPTH
+        val depth = min(coverSize * RING_DEPTH * ParticleField.scaleFor(style.barsStrength, 4f), c - inner - 4f).coerceAtLeast(MIN_BAR)
         val progress = if (durationMs > 0) (timeUs / 1000f / durationMs).coerceIn(0f, 1f) else 0f
         val playedDegrees = progress * 360f
         val phase = timeUs / 1_000_000f * 2f * PI.toFloat() * WAVE_SPEED
@@ -796,7 +820,7 @@ class VideoCard(
                 sectorPath.reset()
                 if (playedDegrees > 0f) {
                     sectorPath.moveTo(c, c)
-                    ringOval.set(0f, 0f, blockSize.toFloat(), blockSize.toFloat())
+                    ringOval.set(0f, 0f, ringSide.toFloat(), ringSide.toFloat())
                     sectorPath.arcTo(ringOval, -90f, min(playedDegrees, 359.9f))
                     sectorPath.close()
                 }

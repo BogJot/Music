@@ -146,6 +146,10 @@ data class VideoStyle(
     val cover: CoverShape = CoverShape.ROUNDED,
     /** Полоски кольцом вокруг обложки (только для круглой обложки и пластинки). */
     val barsAroundCover: Boolean = false,
+    /** Насколько далеко полоски кольца выходят из круга: 0,5 — как раньше, 1 — в 4 раза дальше. */
+    val barsStrength: Float = 0.5f,
+    /** Как быстро полоски реагируют: 1 — сразу (как раньше), меньше — плавнее и медленнее. */
+    val barsSpeed: Float = 1f,
     /** Тонкие лучи от края круглой обложки: длина — по громкости. */
     val rays: Boolean = false,
     /** Как далеко бьют лучи на громких местах: 0 — коротко, 1 — почти до края кадра. */
@@ -212,6 +216,8 @@ class VideoStyleStore(private val context: Context) {
             barsColor = enumOr(prefs.getString("bars_color", null), d.barsColor),
             cover = enumOr(prefs.getString("cover", null), d.cover),
             barsAroundCover = prefs.getBoolean("bars_ring", d.barsAroundCover),
+            barsStrength = prefs.float("bars_strength", d.barsStrength),
+            barsSpeed = prefs.float("bars_speed", d.barsSpeed),
             rays = prefs.getBoolean("rays", d.rays),
             raysHeight = prefs.float("rays_height", d.raysHeight),
             raysColor = prefs.getInt("rays_color", d.raysColor),
@@ -262,6 +268,8 @@ class VideoStyleStore(private val context: Context) {
             .putString("gradient_direction", style.gradientDirection.name)
             .putFloat("drawing_blur", style.drawingBlur)
             .putBoolean("bars_ring", style.barsAroundCover)
+            .putFloat("bars_strength", style.barsStrength)
+            .putFloat("bars_speed", style.barsSpeed)
             .putBoolean("rays", style.rays)
             .putFloat("rays_height", style.raysHeight)
             .putInt("rays_color", style.raysColor)
