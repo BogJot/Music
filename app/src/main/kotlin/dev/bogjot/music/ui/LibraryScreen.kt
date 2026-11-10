@@ -250,6 +250,7 @@ fun LibraryScreen(
                     ) { close ->
                         MenuItem("Играть следующим") { close(); main.playNext(track) }
                         MenuItem("В плейлист…") { close(); addToPlaylist = track }
+                        MenuItem("Сохранить как видео") { close(); main.exportVideo(track) }
                         MenuItem("Удалить с телефона") { close(); main.deleteDownload(track) }
                     }
                 }
@@ -443,6 +444,9 @@ fun DownloadMenuItem(track: Track, main: MainViewModel, close: () -> Unit) {
         MenuItem("Удалить с телефона") { close(); main.deleteDownload(track) }
     } else {
         MenuItem("Скачать") { close(); main.download(track) }
+    }
+    if (track.isPlayable) {
+        MenuItem("Сохранить как видео") { close(); main.exportVideo(track) }
     }
 }
 

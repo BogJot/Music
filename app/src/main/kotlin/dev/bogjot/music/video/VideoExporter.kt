@@ -1,0 +1,294 @@
+@file:OptIn(UnstableApi::class)
+
+package dev.bogjot.music.video
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.common.OverlaySettings
+import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import dev.bogjot.music.data.LibraryRepository
+import dev.bogjot.music.library.Downloads
+import dev.bogjot.music.sources.api.ArtworkUrl
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** Песня, из которой делаем видео. */
+data class VideoSource(
+    val title: String,
+    val artist: String,
+    val artworkUrl: String?,
+    val playbackUrl: String,
+    val durationMs: Long?,
+)
+
+/**
+ * «Сохранить как видео»: вертикальное видео со звуком песни, обложкой, названием, исполнителем
+ * и полосой длительности из прыгающих в такт полосок. Готовое видео попадает в Галерею
+ * (папка Movies/Music).
+ *
+ * Шаги: звук (скачанный файл или временная загрузка) → разбор громкости по кадрам →
+ * сборка видео через Media3 Transformer (картинка + полоса поверх + звук) → в Галерею.
+ */
+class VideoExporter(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val library: LibraryRepository,
+    private val downloads: Downloads,
+    private val client: OkHttpClient,
+) {
+    sealed interface State {
+        val title: String
+
+        data class Working(override val title: String, val stage: String, val fraction: Float) : State
+        data class Done(override val title: String, val uri: Uri) : State
+        data class Failed(override val title: String, val message: String) : State
+    }
+
+    private val _state = MutableStateFlow<State?>(null)
+    val state: StateFlow<State?> = _state.asStateFlow()
+
+    private var job: Job? = null
+    private val workDir get() = File(context.cacheDir, "video")
+
+    /** Начать делать видео (если уже делается другое — не начинаем). Возвращает false, если занято. */
+    fun start(source: VideoSource): Boolean {
+        if (job?.isActive == true) return false
+        val name = "${source.artist} — ${source.title}"
+        _state.value = State.Working(name, "Готовлюсь…", 0f)
+        job = scope.launch {
+            try {
+                val uri = export(source) { stage, fraction -> _state.value = State.Working(name, stage, fraction) }
+                _state.value = State.Done(name, uri)
+            } catch (e: CancellationException) {
+                _state.value = null
+                throw e
+            } catch (e: Throwable) {
+                _state.value = State.Failed(name, friendly(e))
+            } finally {
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { workDir.deleteRecursively() }
+            }
+        }
+        return true
+    }
+
+    fun cancel() {
+        job?.cancel()
+        _state.value = null
+    }
+
+    /** Закрыть сообщение о готовом видео или ошибке. */
+    fun dismiss() {
+        if (job?.isActive != true) _state.value = null
+    }
+
+    private suspend fun export(source: VideoSource, report: (String, Float) -> Unit): Uri {
+        val dir = workDir.apply { deleteRecursively(); mkdirs() }
+
+        // 1. Звук: скачанный файл или временная загрузка.
+        val local = library.localPathFor(source.playbackUrl)?.let(::File)?.takeIf { it.exists() }
+        val download = if (local == null) DOWNLOAD_SHARE else 0f
+        val audio = local ?: run {
+            report("Скачиваю песню…", 0f)
+            downloads.fetchToFile(
+                url = source.playbackUrl,
+                title = source.title,
+                artist = source.artist,
+                durationMs = source.durationMs,
+                target = File(dir, "audio.tmp"),
+            ) { f -> report("Скачиваю песню…", f * download) }
+        }
+
+        // 2. Громкость по кадрам и обложка.
+        val analysis = withContext(Dispatchers.Default) {
+            AudioAnalyzer.analyze(audio, FPS, BARS) { f ->
+                report("Слушаю песню…", download + f * ANALYSIS_SHARE)
+            }
+        }
+        if (analysis.durationMs <= 0 || analysis.frames.isEmpty()) throw IOException("в файле нет звука")
+        val artwork = withContext(Dispatchers.IO) { loadArtwork(source.artworkUrl) }
+
+        // 3. Неподвижная часть кадра — картинкой.
+        val card = VideoCard(source.title, source.artist, artwork, analysis.durationMs, analysis.frames, FPS)
+        val background = File(dir, "background.png")
+        withContext(Dispatchers.Default) {
+            val bitmap = card.drawBackground()
+            background.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
+
+        // 4. Сборка видео.
+        val output = File(dir, "video.mp4")
+        val start = download + ANALYSIS_SHARE
+        transform(card, background, audio, analysis.durationMs, output) { f ->
+            report("Собираю видео…", start + f * (1f - start))
+        }
+
+        // 5. В Галерею.
+        report("Сохраняю…", 1f)
+        return withContext(Dispatchers.IO) { saveToGallery(output, "${source.artist} - ${source.title}") }
+    }
+
+    private suspend fun transform(
+        card: VideoCard,
+        background: File,
+        audio: File,
+        durationMs: Long,
+        output: File,
+        onProgress: (Float) -> Unit,
+    ) = withContext(Dispatchers.Main) {
+        // Полоса с полосками поверх картинки — своя для каждого кадра.
+        val stripCenter = card.stripTop + card.strip.height / 2f
+        val settings = StaticOverlaySettings.Builder()
+            .setBackgroundFrameAnchor(0f, 1f - 2f * stripCenter / VideoCard.HEIGHT)
+            .build()
+        val overlay = object : BitmapOverlay() {
+            override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                card.drawStrip(presentationTimeUs)
+                return card.strip
+            }
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
+        }
+
+        val picture = MediaItem.Builder()
+            .setUri(Uri.fromFile(background))
+            .setMimeType(MimeTypes.IMAGE_PNG)
+            .setImageDurationMs(durationMs)
+            .build()
+        val video = EditedMediaItem.Builder(picture)
+            .setFrameRate(FPS)
+            .setEffects(Effects(listOf(), listOf(OverlayEffect(listOf(overlay)))))
+            .build()
+        val sound = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio)))
+            .setRemoveVideo(true)
+            .build()
+        val composition = Composition.Builder(
+            EditedMediaItemSequence.withVideoFrom(listOf(video)),
+            EditedMediaItemSequence.withAudioFrom(listOf(sound)),
+        ).build()
+
+        coroutineScope {
+            var transformer: Transformer? = null
+            val poller = launch {
+                val holder = ProgressHolder()
+                while (isActive) {
+                    val t = transformer
+                    if (t != null && t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        onProgress(holder.progress / 100f)
+                    }
+                    delay(300)
+                }
+            }
+            try {
+                suspendCancellableCoroutine { cont ->
+                    val t = Transformer.Builder(context)
+                        .setVideoMimeType(MimeTypes.VIDEO_H264)
+                        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                if (cont.isActive) cont.resume(Unit)
+                            }
+
+                            override fun onError(
+                                composition: Composition,
+                                exportResult: ExportResult,
+                                exportException: ExportException,
+                            ) {
+                                if (cont.isActive) cont.resumeWithException(exportException)
+                            }
+                        })
+                        .build()
+                    transformer = t
+                    cont.invokeOnCancellation { scope.launch(Dispatchers.Main) { t.cancel() } }
+                    t.start(composition, output.path)
+                }
+            } finally {
+                poller.cancel()
+            }
+        }
+    }
+
+    private fun loadArtwork(url: String?): Bitmap? {
+        if (url.isNullOrBlank()) return null
+        return runCatching {
+            client.newCall(Request.Builder().url(ArtworkUrl.sized(url, ArtworkUrl.LARGE)).build()).execute().use { r ->
+                if (!r.isSuccessful) return null
+                val bytes = r.body?.bytes() ?: return null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }.getOrNull()
+    }
+
+    private fun saveToGallery(file: File, name: String): Uri {
+        val resolver = context.contentResolver
+        val safeName = name.replace(Regex("""[\\/:*?"<>|\n\r]"""), "_").take(120)
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "$safeName.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Music")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values) ?: throw IOException("не удалось сохранить в Галерею")
+        try {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw IOException("не удалось сохранить в Галерею")
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        return uri
+    }
+
+    private fun friendly(e: Throwable): String = when (e) {
+        is ExportException -> "Телефон не смог собрать видео (${e.errorCodeName})"
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
+    private companion object {
+        const val FPS = 30
+        const val BARS = 48
+
+        /** Доли общей полоски прогресса: загрузка звука и разбор громкости. */
+        const val DOWNLOAD_SHARE = 0.2f
+        const val ANALYSIS_SHARE = 0.15f
+    }
+}

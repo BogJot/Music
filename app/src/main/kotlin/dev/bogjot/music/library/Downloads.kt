@@ -127,7 +127,15 @@ class Downloads(
                     val remaining = library.queuedDownloadCount()
                     _progress.value = Progress(track.label, 0f, remaining, failed)
                     try {
-                        val file = withContext(Dispatchers.IO) { fetchPersistently(track, remaining) }
+                        val file = withContext(Dispatchers.IO) {
+                            fetchPersistently(
+                                url = track.playbackUrl,
+                                title = track.title,
+                                artist = track.artist,
+                                durationMs = track.durationMs,
+                                target = File(dir, "${track.id}.audio"),
+                            ) { fraction -> _progress.value = Progress(track.label, fraction, remaining, failed) }
+                        }
                         library.markDownloaded(track.id, file.absolutePath)
                     } catch (e: CancellationException) {
                         throw e
@@ -152,14 +160,21 @@ class Downloads(
      * Скачать трек, не сдаваясь сразу: [ATTEMPTS] попыток со свежей ссылкой, затем
      * другая версия той же песни. Бросает [Offline], если пропал интернет.
      */
-    private suspend fun fetchPersistently(track: Track, remaining: Int): File {
-        val url = track.playbackUrl ?: throw IOException(NOT_ON_YOUTUBE)
+    private suspend fun fetchPersistently(
+        url: String?,
+        title: String,
+        artist: String,
+        durationMs: Long?,
+        target: File,
+        onFraction: (Float) -> Unit,
+    ): File {
+        if (url == null) throw IOException(NOT_ON_YOUTUBE)
         var lastError: Exception = IOException("не удалось скачать")
 
         suspend fun attempt(source: String): File? {
             repeat(ATTEMPTS) { n ->
                 try {
-                    return fetch(track, source, remaining)
+                    return fetch(source, target, onFraction)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -174,7 +189,7 @@ class Downloads(
         }
 
         attempt(url)?.let { return it }
-        val other = runCatching { alternative(url, track.title, track.artist, track.durationMs) }
+        val other = runCatching { alternative(url, title, artist, durationMs) }
             .getOrElse { e ->
                 if (e is CancellationException) throw e
                 if (e.isNetworkError() && !isOnline()) throw Offline()
@@ -184,7 +199,30 @@ class Downloads(
         throw lastError
     }
 
-    private suspend fun fetch(track: Track, url: String, remaining: Int): File {
+    /**
+     * Скачать звук песни в [target] с теми же повторами и запасной версией, что и очередь,
+     * но не трогая библиотеку (например, для видео). Без интернета бросает IOException.
+     */
+    suspend fun fetchToFile(
+        url: String,
+        title: String,
+        artist: String,
+        durationMs: Long?,
+        target: File,
+        onFraction: (Float) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        try {
+            fetchPersistently(url, title, artist, durationMs, target, onFraction)
+        } catch (e: Offline) {
+            throw IOException("Нет интернета", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException(reasonOf(e), e)
+        }
+    }
+
+    private suspend fun fetch(url: String, target: File, onFraction: (Float) -> Unit): File {
         resolver.invalidate(url) // свежая ссылка, чтобы не протухла посреди скачивания
         val resolved = resolver.resolve(url)
         val (streamUrl, profile) = when (val source = resolved.source) {
@@ -192,9 +230,8 @@ class Downloads(
             is PlaybackSource.Progressive -> source.url to source.http
             is PlaybackSource.Hls -> throw HlsOnly()
         }
-        dir.mkdirs()
-        val target = File(dir, "${track.id}.audio")
-        val temp = File(dir, "${track.id}.part")
+        target.parentFile?.mkdirs()
+        val temp = File(target.path + ".part")
         temp.delete()
         temp.outputStream().use { out ->
             var position = 0L
@@ -215,14 +252,7 @@ class Downloads(
                     }
                     if (bytes.isEmpty()) total = position
                 }
-                if (total > 0) {
-                    _progress.value = Progress(
-                        track.label,
-                        (position.toFloat() / total).coerceIn(0f, 1f),
-                        remaining,
-                        failed,
-                    )
-                }
+                if (total > 0) onFraction((position.toFloat() / total).coerceIn(0f, 1f))
             }
         }
         if (temp.length() == 0L) throw IOException("файл пустой")

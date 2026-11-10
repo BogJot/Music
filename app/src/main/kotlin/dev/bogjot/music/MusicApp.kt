@@ -106,6 +106,15 @@ class AppGraph(context: Context) : PlaybackDependencies {
         },
     )
 
+    /** «Сохранить как видео». */
+    val videoExporter = dev.bogjot.music.video.VideoExporter(
+        context = context,
+        scope = appScope,
+        library = library,
+        downloads = downloads,
+        client = okHttpClient,
+    )
+
     val importManager = ImportManager(
         scope = appScope,
         library = library,

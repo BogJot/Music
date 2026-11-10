@@ -161,6 +161,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         library.getTrack(id)?.let { download(listOf(it)) }
     }
 
+    // ---------- Видео ----------
+
+    val videoExport = graph.videoExporter.state
+
+    /** Сделать видео из песни (обложка, название, исполнитель, полоски громкости). */
+    fun exportVideo(source: dev.bogjot.music.video.VideoSource) {
+        if (!graph.videoExporter.start(source)) say("Подождите: уже делаю другое видео")
+    }
+
+    fun exportVideo(track: Track) {
+        val url = track.playbackUrl ?: return say("Эта песня ещё не найдена на YouTube")
+        exportVideo(
+            dev.bogjot.music.video.VideoSource(track.title, track.artist, track.artworkUrl, url, track.durationMs),
+        )
+    }
+
+    /** Видео из того, что играет сейчас. */
+    fun exportCurrentVideo() {
+        val s = player.state.value
+        val url = s.mediaId ?: return say("Сейчас ничего не играет")
+        exportVideo(
+            dev.bogjot.music.video.VideoSource(
+                title = s.title.orEmpty(),
+                artist = s.artist.orEmpty(),
+                artworkUrl = s.artworkUri,
+                playbackUrl = url,
+                durationMs = s.durationMs.takeIf { it > 0 },
+            ),
+        )
+    }
+
+    fun cancelVideo() = graph.videoExporter.cancel()
+    fun dismissVideo() = graph.videoExporter.dismiss()
+
     fun deleteDownload(track: Track) {
         downloads.delete(track)
         say("Удалено с телефона")

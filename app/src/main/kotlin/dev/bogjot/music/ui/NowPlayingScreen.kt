@@ -80,7 +80,8 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.size(48.dp))
+                // Сохранить песню как видео (обложка, название, полоски громкости).
+                IconButton(onClick = main::exportCurrentVideo) { AppIcon(R.drawable.ic_video, "Сохранить как видео") }
             }
         }
         item {

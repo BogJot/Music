@@ -98,6 +98,9 @@ dependencies {
     implementation(libs.reorderable)
     implementation(libs.coil.network.okhttp)
     implementation(libs.guava)
+    // Сохранение песни как видео (обложка, название, полоски громкости).
+    implementation(libs.media3.transformer)
+    implementation(libs.media3.effect)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
 }
