@@ -70,6 +70,19 @@ enum class BarsStyle(val title: String) {
     LINE("Простая линия"),
 }
 
+/**
+ * Подо что бьётся обложка. Разделение по частотам: голос и гитара звучат в похожих частотах,
+ * поэтому они немного «слышат» друг друга.
+ */
+enum class PulseSource(val title: String, val hint: String, val fromHz: Float, val toHz: Float) {
+    BEAT("Бит", "Бочка и бас — классические удары", 0f, 0f),
+    DRUMS("Барабаны", "Малый барабан, бас-гитара", 120f, 400f),
+    GUITAR("Гитара", "Гитары и клавишные", 300f, 2000f),
+    VOICE("Вокал", "Голос певца", 700f, 3500f),
+    HIGH("Тарелки", "Хай-хэты, тарелки, «тс»", 5000f, 16000f),
+    ALL("Вся песня", "Общая громкость", 0f, 20000f),
+}
+
 /** Куда идёт градиент фона. */
 enum class GradientDirection(val title: String) {
     VERTICAL("Сверху вниз"),
@@ -162,6 +175,7 @@ data class VideoStyle(
     val vinylSpeed: Float = 0.5f,
     /** Обложка «бьётся» под бит: 0 — стоит на месте, 1 — сильно. */
     val coverPulse: Float = 0f,
+    val pulseSource: PulseSource = PulseSource.BEAT,
     val effects: Set<VideoEffect> = setOf(VideoEffect.VIGNETTE),
     val particles: ParticleSettings = ParticleSettings(),
     /** Сила полосок по частотам: бас, низкие, голос, высокие. */
@@ -228,6 +242,7 @@ class VideoStyleStore(private val context: Context) {
             raysColor = prefs.getInt("rays_color", d.raysColor),
             vinylSpeed = prefs.float("vinyl_speed", d.vinylSpeed),
             coverPulse = prefs.float("cover_pulse", d.coverPulse),
+            pulseSource = enumOr(prefs.getString("pulse_source", null), d.pulseSource),
             effects = storedEffects
                 ?.mapNotNull { name -> VideoEffect.entries.firstOrNull { it.name == name } }
                 ?.toSet()
@@ -282,6 +297,7 @@ class VideoStyleStore(private val context: Context) {
             .putInt("rays_color", style.raysColor)
             .putFloat("vinyl_speed", style.vinylSpeed)
             .putFloat("cover_pulse", style.coverPulse)
+            .putString("pulse_source", style.pulseSource.name)
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)
             .putString("cover", style.cover.name)

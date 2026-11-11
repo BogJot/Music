@@ -432,7 +432,24 @@ class VideoCard(
     private val pulsing = hasCover && style.coverPulse > 0.01f
 
     /** Удары: бас резко выше своего среднего — сразу вверх, затем быстро (~0,15 с) спадает. */
-    private val beat: FloatArray = if (pulsing) beats(bass) else FloatArray(0)
+    private val beat: FloatArray = if (pulsing) beats(pulseLevels(bass)) else FloatArray(0)
+
+    /** Громкость выбранных частот ([VideoStyle.pulseSource]) по кадрам, 0..1. */
+    private fun pulseLevels(bass: FloatArray): FloatArray {
+        val source = style.pulseSource
+        if (source == PulseSource.BEAT || frames.isEmpty()) return bass
+        val n = frames[0].size
+        val hz = dev.bogjot.music.domain.SpectrumAnalyzer.barFrequencies(n, true)
+        var picked = (0 until n).filter { hz[it] >= source.fromHz && hz[it] <= source.toHz }
+        if (picked.isEmpty()) {
+            val mid = kotlin.math.sqrt(max(source.fromHz, 1f) * source.toHz)
+            picked = listOf((0 until n).minByOrNull { kotlin.math.abs(hz[it] - mid) } ?: 0)
+        }
+        val raw = FloatArray(frames.size) { f -> picked.sumOf { frames[f][it].toDouble() }.toFloat() / picked.size }
+        // Тихие частоты (например, тарелки) растягиваем, чтобы удары были заметны.
+        val top = raw.sorted().let { it[(it.size * 0.95f).toInt().coerceIn(0, it.size - 1)] }.coerceAtLeast(0.05f)
+        return FloatArray(raw.size) { (raw[it] / top).coerceIn(0f, 1f) }
+    }
 
     /** Во сколько раз увеличить обложку в момент [timeUs] (1 — обычный размер). */
     fun coverScale(timeUs: Long): Float =

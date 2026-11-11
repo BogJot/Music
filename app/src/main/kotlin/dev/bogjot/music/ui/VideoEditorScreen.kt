@@ -80,6 +80,7 @@ import dev.bogjot.music.domain.PreviewMusic
 import dev.bogjot.music.domain.Spectrum
 import dev.bogjot.music.domain.Stroke
 import dev.bogjot.music.video.VideoTrim
+import dev.bogjot.music.video.PulseSource
 import dev.bogjot.music.video.DrawingPainter
 import dev.bogjot.music.video.BackgroundKind
 import dev.bogjot.music.video.BarsColor
@@ -385,6 +386,13 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 if (style.coverPulse <= 0.01f) "выкл" else percent(style.coverPulse),
                                 description = "Обложка чуть увеличивается на каждом ударе баса и сразу возвращается. 0 — стоит на месте",
                             ) { style = style.copy(coverPulse = it) }
+                            if (style.coverPulse > 0.01f) {
+                                Section("Бьётся под", hint = style.pulseSource.hint) {
+                                    PulseSource.entries.forEach { p ->
+                                        Pill(p.title, selected = style.pulseSource == p) { style = style.copy(pulseSource = p) }
+                                    }
+                                }
+                            }
                         }
                         if (style.cover == CoverShape.VINYL) {
                             SliderRow(
@@ -408,6 +416,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 raysColor = defaults.raysColor,
                                 vinylSpeed = defaults.vinylSpeed,
                                 coverPulse = defaults.coverPulse,
+                                pulseSource = defaults.pulseSource,
                                 showText = defaults.showText,
                                 showTime = defaults.showTime,
                                 effects = style.effects.resetTo(defaults.effects, VideoEffect.GLOW),
