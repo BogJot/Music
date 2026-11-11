@@ -61,6 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
@@ -448,6 +450,9 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill(c.title, selected = style.barsColor == c) { style = style.copy(barsColor = c) }
                             }
                         }
+                        if (style.barsColor == BarsColor.CUSTOM) {
+                            ColorRow(style.barsCustomColor, swatches) { style = style.copy(barsCustomColor = it) }
+                        }
                         if (style.bars != BarsStyle.LINE) {
                             SliderRow(
                                 "Сила",
@@ -483,6 +488,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             style = style.copy(
                                 bars = defaults.bars,
                                 barsColor = defaults.barsColor,
+                                barsCustomColor = defaults.barsCustomColor,
                                 gains = defaults.gains,
                                 barsAroundCover = defaults.barsAroundCover,
                                 barsStrength = defaults.barsStrength,
@@ -505,8 +511,34 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             SliderRow("Количество", p.amount, "${p.count} шт.", description = "Сколько частиц на экране.") {
                                 update(p.copy(amount = it))
                             }
-                            SliderRow("Размер", p.size, percent(p.sizeScale), description = "Насколько крупные частицы. 100 % — обычные.") {
+                            SliderRow(
+                                "Размер",
+                                p.size,
+                                percent(p.sizeScale),
+                                description = "Насколько крупные частицы: от 20 % до 500 %. 100 % — обычные.",
+                            ) {
                                 update(p.copy(size = snapMiddle(it)))
+                            }
+                            SliderRow(
+                                "Разброс размера",
+                                p.variety,
+                                when {
+                                    p.variety < 0.02f -> "одинаковые"
+                                    p.variety == 0.5f -> "обычный"
+                                    else -> percent(p.variety)
+                                },
+                                description = "Влево — все частицы одного размера, вправо — очень разные: и крошечные, и крупные. " +
+                                    "Середина — как обычно.",
+                            ) {
+                                update(p.copy(variety = snapMiddle(it)))
+                            }
+                            SliderRow(
+                                "Свечение",
+                                p.glow,
+                                if (p.glow < 0.01f) "нет" else percent(p.glow),
+                                description = "Мягкий ореол вокруг каждой частицы её цвета.",
+                            ) {
+                                update(p.copy(glow = it))
                             }
                             SliderRow("Скорость", p.speed, percent(p.speedScale), description = "Как быстро летят. 100 % — обычная.") {
                                 update(p.copy(speed = snapMiddle(it)))
@@ -515,6 +547,9 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 ParticleColor.entries.forEach { c ->
                                     Pill(c.title, selected = p.color == c) { update(p.copy(color = c)) }
                                 }
+                            }
+                            if (p.color == ParticleColor.CUSTOM) {
+                                ColorRow(p.customColor, swatches) { update(p.copy(customColor = it)) }
                             }
                             Section("Бас") {
                                 Pill("Ускоряются на басах", selected = p.followBass) { update(p.copy(followBass = !p.followBass)) }
@@ -913,17 +948,42 @@ private val PALETTE = listOf(
     0xFF6B7280,
 ).map { it.toInt() }
 
-/** Кружки цветов; выбранный — с белой обводкой. */
+/**
+ * Кружки цветов; выбранный — с белой обводкой. Первый, радужный, кружок открывает палитру со
+ * всеми цветами; выбранный там цвет появляется отдельным кружком.
+ */
 @Composable
 private fun ColorRow(selected: Int, colors: List<Int>, onPick: (Int) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        colors.forEach { c ->
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Brush.sweepGradient(RAINBOW))
+                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                .clickable { picking = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+        val shown = if (colors.any { it == selected }) colors else listOf(selected) + colors
+        shown.forEach { c ->
             val chosen = c == selected
             Box(
                 Modifier
@@ -939,6 +999,122 @@ private fun ColorRow(selected: Int, colors: List<Int>, onPick: (Int) -> Unit) {
             )
         }
     }
+    if (picking) {
+        ColorPickerDialog(
+            initial = selected,
+            onDismiss = { picking = false },
+            onPick = {
+                picking = false
+                onPick(it)
+            },
+        )
+    }
+}
+
+private val RAINBOW = listOf(
+    Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00), Color(0xFF00FFFF),
+    Color(0xFF0000FF), Color(0xFFFF00FF), Color(0xFFFF0000),
+)
+
+/**
+ * Любой цвет: полоса оттенков (радуга) и квадрат — по горизонтали насыщенность (от белого к
+ * чистому цвету), по вертикали яркость (вниз — темнее, до чёрного).
+ */
+@Composable
+private fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
+    var hue by remember { mutableFloatStateOf(start[0]) }
+    var saturation by remember { mutableFloatStateOf(start[1]) }
+    var brightness by remember { mutableFloatStateOf(start[2]) }
+    val picked = android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, brightness))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Background,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("Любой цвет") },
+        text = {
+            Column {
+                // Насыщенность и яркость.
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .pointerInput(Unit) {
+                            fun at(o: androidx.compose.ui.geometry.Offset) {
+                                saturation = (o.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                brightness = 1f - (o.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            }
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                down.consume()
+                                at(down.position)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    at(change.position)
+                                    change.consume()
+                                }
+                            }
+                        },
+                ) {
+                    drawRect(Brush.horizontalGradient(listOf(Color.White, Color.hsv(hue, 1f, 1f))))
+                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+                    val center = androidx.compose.ui.geometry.Offset(saturation * size.width, (1f - brightness) * size.height)
+                    drawCircle(Color.Black.copy(alpha = 0.5f), radius = 12.dp.toPx(), center = center, style = DrawStroke(5.dp.toPx()))
+                    drawCircle(Color.White, radius = 12.dp.toPx(), center = center, style = DrawStroke(3.dp.toPx()))
+                }
+                // Оттенок.
+                Canvas(
+                    Modifier
+                        .padding(top = 14.dp)
+                        .fillMaxWidth()
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .pointerInput(Unit) {
+                            fun at(o: androidx.compose.ui.geometry.Offset) {
+                                hue = (o.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) * 360f
+                            }
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                down.consume()
+                                at(down.position)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    at(change.position)
+                                    change.consume()
+                                }
+                            }
+                        },
+                ) {
+                    drawRect(Brush.horizontalGradient(RAINBOW))
+                    val x = hue / 360f * size.width
+                    drawCircle(Color.Black.copy(alpha = 0.5f), radius = size.height / 2f - 2.dp.toPx(), center = androidx.compose.ui.geometry.Offset(x, size.height / 2f), style = DrawStroke(5.dp.toPx()))
+                    drawCircle(Color.White, radius = size.height / 2f - 2.dp.toPx(), center = androidx.compose.ui.geometry.Offset(x, size.height / 2f), style = DrawStroke(3.dp.toPx()))
+                }
+                Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(picked))
+                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                    )
+                    Text(
+                        "#%06X".format(picked and 0xFFFFFF),
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(picked) }) { Text("Готово", color = Color.White) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", color = Color.White) } },
+    )
 }
 
 /**

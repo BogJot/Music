@@ -4,11 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -669,6 +672,10 @@ class VideoCard(
                 barPaint.color = Color.WHITE
                 barPaint.shader = if (ringMode) ringShader else gradientShader
             }
+            BarsColor.CUSTOM -> {
+                barPaint.shader = null
+                barPaint.color = style.barsCustomColor
+            }
         }
         barPaint.alpha = alpha
     }
@@ -983,6 +990,10 @@ class VideoCard(
     /** Частицы (звёзды, снег, пузыри…) — за обложкой, поверх фона. */
     val particles: Bitmap? = if (hasParticles) Bitmap.createBitmap(fxWidth, fxHeight, Bitmap.Config.ARGB_8888) else null
     private val particleCanvas: Canvas? = particles?.let { Canvas(it) }
+    /** Свечение частиц: ореол радиусом в столько радиусов частицы (0 — без ореола). */
+    private val haloRadius: Float = if (particleSettings.glow > 0.01f) 2.5f + 6f * particleSettings.glow else 0f
+    private val haloAlpha: Float = 0.25f + 0.6f * particleSettings.glow
+
     private val field: ParticleField? = if (hasParticles) {
         ParticleField(
             kind = particleSettings.kind,
@@ -991,6 +1002,8 @@ class VideoCard(
             count = particleSettings.count,
             size = particleSettings.sizeScale,
             speed = particleSettings.speedScale,
+            variety = particleSettings.varietyPower,
+            extent = haloRadius,
         )
     } else {
         null
@@ -998,6 +1011,30 @@ class VideoCard(
     private val particleColors: IntArray = field?.let { f -> IntArray(f.count) { particleColor(f.tone[it]) } } ?: IntArray(0)
     private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var drawnParticlesStep = -1L
+
+    /** Мягкое белое пятно (к краям прозрачное): из него, перекрашенного в цвет частицы, — ореол. */
+    private val haloSprite: Bitmap? = if (hasParticles && haloRadius > 0f) {
+        val side = HALO_SPRITE
+        Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { sprite ->
+            val c = side / 2f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    c, c, c,
+                    intArrayOf(0xFFFFFFFF.toInt(), 0x8CFFFFFF.toInt(), 0x30FFFFFF, 0x0CFFFFFF, 0x00FFFFFF),
+                    floatArrayOf(0f, 0.18f, 0.45f, 0.75f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            Canvas(sprite).drawCircle(c, c, c, paint)
+        }
+    } else {
+        null
+    }
+    private val haloPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val haloRect = RectF()
+
+    /** Перекраска ореола — своя на каждый цвет частиц (их немного, кроме «Разноцветных»). */
+    private val haloFilters = HashMap<Int, ColorFilter>()
 
     /** Сердечко размером примерно 2×2 с серединой в (0, 0). */
     private val heart = Path().apply {
@@ -1025,7 +1062,9 @@ class VideoCard(
             val r = f.radius[i]
             val x = f.x[i]
             val y = f.y[i]
-            if (a < 0.01f || y < -4 * r || y > fxHeight + 4 * r) continue
+            val reach = r * max(4f, haloRadius)
+            if (a < 0.01f || y < -reach || y > fxHeight + reach) continue
+            if (haloSprite != null) halo(canvas, haloSprite, x, y, r, a, particleColors[i])
             particlePaint.color = particleColors[i]
             when (f.kind) {
                 ParticleKind.NONE -> Unit
@@ -1063,6 +1102,15 @@ class VideoCard(
         }
     }
 
+    /** Ореол вокруг частицы: мягкое пятно её цвета, в [haloRadius] раз больше неё. */
+    private fun halo(canvas: Canvas, sprite: Bitmap, x: Float, y: Float, r: Float, a: Float, color: Int) {
+        val size = r * haloRadius
+        haloRect.set(x - size, y - size, x + size, y + size)
+        haloPaint.colorFilter = haloFilters.getOrPut(color) { PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN) }
+        haloPaint.alpha = (a * haloAlpha * 255).roundToInt().coerceIn(0, 255)
+        canvas.drawBitmap(sprite, null, haloRect, haloPaint)
+    }
+
     private fun dot(canvas: Canvas, x: Float, y: Float, r: Float, a: Float) {
         particlePaint.alpha = (a * 255).roundToInt().coerceIn(0, 255)
         canvas.drawCircle(x, y, r, particlePaint)
@@ -1073,6 +1121,7 @@ class VideoCard(
         ParticleColor.COVER -> if (tone < 0.5f) accent else secondary
         ParticleColor.GOLD -> blend(0xFFFFC966.toInt(), 0xFFFFF0C8.toInt(), tone)
         ParticleColor.RAINBOW -> Color.HSVToColor(floatArrayOf(tone * 360f, 0.55f, 1f))
+        ParticleColor.CUSTOM -> particleSettings.customColor
     }
 
     /** «Лишнее время» частиц от баса к моменту [timeUs] (секунды). */
@@ -1297,6 +1346,8 @@ class VideoCard(
         private const val COVER_LAYER = 1.5f
         private const val RAYS = 220
 
+        /** Сторона картинки-ореола частиц (точек). */
+        private const val HALO_SPRITE = 64
         private const val GRAIN_POINTS = 2200
         private const val GRAIN_FPS = 30
         private const val PARTICLE_FPS = 60

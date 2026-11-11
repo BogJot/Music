@@ -113,6 +113,7 @@ enum class BarsColor(val title: String) {
     WHITE("Белые"),
     COVER("Цвет обложки"),
     GRADIENT("Градиент"),
+    CUSTOM("Свой цвет"),
 }
 
 enum class CoverShape(val title: String) {
@@ -138,21 +139,37 @@ enum class ParticleColor(val title: String) {
     COVER("Цвет обложки"),
     GOLD("Золотые"),
     RAINBOW("Разноцветные"),
+    CUSTOM("Свой цвет"),
 }
 
-/** Частицы поверх фона: какие, сколько, какого размера и как быстро летят. Ползунки — 0..1, середина — обычные. */
+/**
+ * Частицы поверх фона: какие, сколько, какого размера, насколько разного размера, со свечением
+ * или без, как быстро летят. Ползунки — 0..1, середина — обычные.
+ */
 data class ParticleSettings(
     val kind: ParticleKind = ParticleKind.NONE,
     val amount: Float = 0.5f,
     val size: Float = 0.5f,
     val speed: Float = 0.5f,
     val color: ParticleColor = ParticleColor.WHITE,
+    /** Цвет для «Свой цвет». */
+    val customColor: Int = 0xFFFF7AD9.toInt(),
+    /** Разброс размера: 0 — все одинаковые, 0,5 — как задумано, 1 — очень разные. */
+    val variety: Float = 0.5f,
+    /** Мягкий ореол вокруг каждой частицы: 0 — нет, 1 — сильный. */
+    val glow: Float = 0f,
     /** На басах частицы чуть ускоряются и подрастают. */
     val followBass: Boolean = true,
 ) {
     val count: Int get() = ParticleField.countFor(amount)
-    val sizeScale: Float get() = ParticleField.scaleFor(size, 2.5f)
+    val sizeScale: Float get() = ParticleField.scaleFor(size, MAX_SIZE)
     val speedScale: Float get() = ParticleField.scaleFor(speed, 4f)
+    val varietyPower: Float get() = ParticleField.varietyFor(variety)
+
+    companion object {
+        /** «Размер»: от 1/5 до 5 обычного. */
+        const val MAX_SIZE = 5f
+    }
 }
 
 /** Все настройки видео. По умолчанию — размытая обложка и белые столбики. */
@@ -174,6 +191,8 @@ data class VideoStyle(
     val drawingBlur: Float = 0f,
     val bars: BarsStyle = BarsStyle.COLUMNS,
     val barsColor: BarsColor = BarsColor.WHITE,
+    /** Цвет полосок для «Свой цвет». */
+    val barsCustomColor: Int = 0xFFFF4D8D.toInt(),
     val cover: CoverShape = CoverShape.ROUNDED,
     /** Полоски кольцом вокруг обложки (только для круглой обложки и пластинки). */
     val barsAroundCover: Boolean = false,
@@ -255,6 +274,7 @@ class VideoStyleStore(private val context: Context) {
             drawingBlur = prefs.float("drawing_blur", d.drawingBlur),
             bars = enumOr(prefs.getString("bars", null), d.bars),
             barsColor = enumOr(prefs.getString("bars_color", null), d.barsColor),
+            barsCustomColor = prefs.getInt("bars_custom_color", d.barsCustomColor),
             cover = enumOr(prefs.getString("cover", null), d.cover),
             barsAroundCover = prefs.getBoolean("bars_ring", d.barsAroundCover),
             fadeIn = prefs.float("fade_in", d.fadeIn),
@@ -286,6 +306,9 @@ class VideoStyleStore(private val context: Context) {
                 size = prefs.float("particles_size", dp.size),
                 speed = prefs.float("particles_speed", dp.speed),
                 color = enumOr(prefs.getString("particles_color", null), dp.color),
+                customColor = prefs.getInt("particles_custom_color", dp.customColor),
+                variety = prefs.float("particles_variety", dp.variety),
+                glow = prefs.float("particles_glow", dp.glow),
                 followBass = prefs.getBoolean("particles_bass", dp.followBass),
             ),
             gains = BandGains(
@@ -328,6 +351,7 @@ class VideoStyleStore(private val context: Context) {
             .putString("pulses", PulseSource.format(style.pulses))
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)
+            .putInt("bars_custom_color", style.barsCustomColor)
             .putString("cover", style.cover.name)
             .putString("effects", style.effects.joinToString(",") { it.name })
             .putString("particles", style.particles.kind.name)
@@ -335,6 +359,9 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("particles_size", style.particles.size)
             .putFloat("particles_speed", style.particles.speed)
             .putString("particles_color", style.particles.color.name)
+            .putInt("particles_custom_color", style.particles.customColor)
+            .putFloat("particles_variety", style.particles.variety)
+            .putFloat("particles_glow", style.particles.glow)
             .putBoolean("particles_bass", style.particles.followBass)
             .putFloat("gain_bass", style.gains.bass)
             .putFloat("gain_low", style.gains.low)
