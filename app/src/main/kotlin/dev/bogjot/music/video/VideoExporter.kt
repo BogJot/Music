@@ -170,6 +170,10 @@ class VideoExporter(
             firstFrame.coerceAtMost(analysis.bass.size),
             lastFrame.coerceAtMost(analysis.bass.size),
         )
+        val clipBands = analysis.bands.subList(
+            firstFrame.coerceAtMost(analysis.bands.size),
+            lastFrame.coerceAtMost(analysis.bands.size),
+        )
         val artwork = cover ?: artwork(source.artworkUrl)
         val custom = if (style.background == BackgroundKind.CUSTOM) {
             withContext(Dispatchers.IO) { styles.loadCustomBackground() }
@@ -187,6 +191,8 @@ class VideoExporter(
             durationMs = clipMs,
             frames = clipFrames,
             bass = clipBass,
+            bands = clipBands,
+            bandHz = analysis.bandHz,
             fps = FPS,
         )
         val background = File(dir, "background.png")
@@ -243,94 +249,57 @@ class VideoExporter(
         // Частицы: слой в половину размера кадра, растянутый вдвое.
         card.particles?.let { particles ->
             val settings = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
-            overlays += object : BitmapOverlay() {
-                override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                    card.drawParticles(presentationTimeUs)
-                    return particles
-                }
-
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
-            }
+            overlays += layer(particles, { settings }) { card.drawParticles(it) }
         }
 
         // Виньетка, свечение, обложка и подписи — один неподвижный слой размером с кадр.
-        val cardBitmap = withContext(Dispatchers.Default) { card.drawCard() }
+        val cardBitmap = withContext(Dispatchers.Default) { StraightAlpha.copyOf(card.drawCard()) }
         overlays += BitmapOverlay.createStaticBitmapOverlay(cardBitmap)
 
         // Лучи от обложки — длина по громкости.
         card.raysLayer?.let { rays ->
-            val raysSettings = at(card.coverCenterY).build()
-            overlays += object : BitmapOverlay() {
-                override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                    card.drawRays(presentationTimeUs)
-                    return rays
-                }
-
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = raysSettings
-            }
+            val settings = at(card.coverCenterY).build()
+            overlays += layer(rays, { settings }) { card.drawRays(it) }
         }
 
-        // Обложка, которая бьётся под бит.
+        // Обложка, которая прыгает под музыку.
         card.coverLayer?.let { cover ->
-            overlays += object : BitmapOverlay() {
-                override fun getBitmap(presentationTimeUs: Long): Bitmap = cover
-
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                    val s = card.coverScale(presentationTimeUs)
-                    return at(card.coverCenterY).setScale(s, s).build()
-                }
-            }
+            overlays += layer(cover, { t ->
+                val s = card.coverScale(t)
+                at(card.coverCenterY).setScale(s, s).build()
+            })
         }
 
-        // Пластинка крутится (и бьётся под бит, если включено).
+        // Пластинка крутится (и прыгает под музыку, если включено).
         card.vinyl?.let { vinyl ->
-            overlays += object : BitmapOverlay() {
-                override fun getBitmap(presentationTimeUs: Long): Bitmap = vinyl
-
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                    val s = card.coverScale(presentationTimeUs)
-                    return at(card.coverCenterY).setRotationDegrees(-card.vinylAngle(presentationTimeUs)).setScale(s, s).build()
-                }
-            }
+            overlays += layer(vinyl, { t ->
+                val s = card.coverScale(t)
+                at(card.coverCenterY).setRotationDegrees(-card.vinylAngle(t)).setScale(s, s).build()
+            })
         }
 
         // Кольцо полосок вокруг круглой обложки.
         card.ringLayer?.let { ring ->
-            val ringSettings = at(card.ringCenterY).build()
-            overlays += object : BitmapOverlay() {
-                override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                    card.drawRing(presentationTimeUs)
-                    return ring
-                }
+            val settings = at(card.ringCenterY).build()
+            overlays += layer(ring, { settings }) { card.drawRing(it) }
+        }
 
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = ringSettings
-            }
+        // Подписи поверх прыгающей обложки.
+        card.textLayer?.let { text ->
+            val settings = at(card.textCenterY).build()
+            overlays += layer(text, { settings })
         }
 
         // Полоса длительности (в режиме кольца — только время) — своя для каждого кадра.
         if (card.hasStrip) {
-            val stripSettings = at(card.stripCenterY).build()
-            overlays += object : BitmapOverlay() {
-                override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                    card.drawStrip(presentationTimeUs)
-                    return card.strip
-                }
-
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = stripSettings
-            }
+            val settings = at(card.stripCenterY).build()
+            overlays += layer(card.strip, { settings }) { card.drawStrip(it) }
         }
 
         // Зерно плёнки — поверх всего.
         card.grain?.let { grain ->
             val settings = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
-            overlays += object : BitmapOverlay() {
-                override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                    card.drawGrain(presentationTimeUs)
-                    return grain
-                }
-
-                override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
-            }
+            overlays += layer(grain, { settings }) { card.drawGrain(it) }
         }
         // Затухание: чёрный слой поверх всего, прозрачность — по времени.
         if (fadeInMs > 0 || fadeOutMs > 0) {
@@ -425,6 +394,26 @@ class VideoExporter(
             } finally {
                 poller.cancel()
             }
+        }
+    }
+
+    /**
+     * Слой для Media3. [draw] перерисовывает картинку к кадру (null — картинка не меняется),
+     * [settings] — где и как её положить. Картинка передаётся с «обычными» цветами ([StraightAlpha]).
+     */
+    private fun layer(
+        bitmap: Bitmap,
+        settings: (Long) -> OverlaySettings,
+        draw: ((Long) -> Unit)? = null,
+    ): BitmapOverlay {
+        val straight = StraightAlpha(bitmap)
+        return object : BitmapOverlay() {
+            override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                draw?.invoke(presentationTimeUs)
+                return straight.get()
+            }
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings(presentationTimeUs)
         }
     }
 

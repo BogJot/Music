@@ -380,18 +380,23 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             }
                         }
                         if (style.cover != CoverShape.NONE) {
-                            SliderRow(
-                                "Удары под бит",
-                                style.coverPulse,
-                                if (style.coverPulse <= 0.01f) "выкл" else percent(style.coverPulse),
-                                description = "Обложка чуть увеличивается на каждом ударе баса и сразу возвращается. 0 — стоит на месте",
-                            ) { style = style.copy(coverPulse = it) }
-                            if (style.coverPulse > 0.01f) {
-                                Section("Бьётся под", hint = style.pulseSource.hint) {
-                                    PulseSource.entries.forEach { p ->
-                                        Pill(p.title, selected = style.pulseSource == p) { style = style.copy(pulseSource = p) }
-                                    }
+                            Section(
+                                "Танец обложки",
+                                hint = "Подо что обложка прыгает. Можно выбрать несколько — например, барабаны и тарелки. " +
+                                    "У каждого своя сила.",
+                            ) {
+                                PulseSource.entries.forEach { p ->
+                                    Pill(p.title, selected = p in style.pulses) { style = style.togglePulse(p) }
                                 }
+                            }
+                            PulseSource.entries.filter { it in style.pulses }.forEach { p ->
+                                val strength = style.pulses.getValue(p)
+                                SliderRow(
+                                    "Сила: ${p.title}",
+                                    strength,
+                                    percent(strength),
+                                    description = p.hint,
+                                ) { style = style.copy(pulses = style.pulses + (p to it)) }
                             }
                         }
                         if (style.cover == CoverShape.VINYL) {
@@ -415,8 +420,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 raysHeight = defaults.raysHeight,
                                 raysColor = defaults.raysColor,
                                 vinylSpeed = defaults.vinylSpeed,
-                                coverPulse = defaults.coverPulse,
-                                pulseSource = defaults.pulseSource,
+                                pulses = defaults.pulses,
                                 showText = defaults.showText,
                                 showTime = defaults.showTime,
                                 effects = style.effects.resetTo(defaults.effects, VideoEffect.GLOW),
@@ -444,12 +448,17 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill(c.title, selected = style.barsColor == c) { style = style.copy(barsColor = c) }
                             }
                         }
-                        if (style.ringBars) {
+                        if (style.bars != BarsStyle.LINE) {
                             SliderRow(
                                 "Сила",
                                 style.barsStrength,
                                 "×%.1f".format(java.util.Locale.US, dev.bogjot.music.domain.ParticleField.scaleFor(style.barsStrength, 4f)).replace('.', ','),
-                                description = "Как далеко полоски выходят из круга на громких местах. Середина — как раньше",
+                                description = if (style.ringBars) {
+                                    "Как далеко полоски выходят из круга на громких местах. Середина — как раньше"
+                                } else {
+                                    "Больше середины — полоски той частоты, что сейчас громче остальных, выпрыгивают выше " +
+                                        "обычного, до самой подписи. Середина — как раньше"
+                                },
                             ) { style = style.copy(barsStrength = it) }
                         }
                         SliderRow(
@@ -460,7 +469,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                         ) { style = style.copy(barsSpeed = it) }
                         Group(
                             "Сила по частотам",
-                            hint = "Например, бас посильнее, а голос послабее. 100 % — как в песне, 0 % — эти полоски почти стоят.",
+                            hint = "Например, бас посильнее, а голос послабее. 100 % — как в песне, 0 % — эти полоски почти стоят." +
+                                if (style.ringBars) "" else " Больше 100 % — когда эта частота громче остальных, её полоски допрыгивают до подписи.",
                         )
                         val g = style.gains
                         val where = if (style.ringBars) "сверху кольца" else "в середине"
@@ -597,6 +607,11 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     }
 
     if (drawingOpen) {
+        // Подсказка, где что в кадре: карточка вместе с обложкой и подписями (если они отдельными слоями).
+        val guide = remember(scene, style.format) {
+            scene?.takeIf { it.card.width == style.format.width && it.card.height == style.format.height }
+                ?.let { it.card.drawGuide(it.cardLayer) }
+        }
         Dialog(
             onDismissRequest = { drawingOpen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -605,7 +620,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                 style = style,
                 artwork = artwork,
                 customBackground = customBackground,
-                coverLayer = scene?.takeIf { it.card.width == style.format.width && it.card.height == style.format.height }?.cardLayer,
+                coverLayer = guide,
                 swatches = swatches,
                 drawing = style.drawing,
                 onDrawingChange = { style = style.copy(drawing = it) },
@@ -815,6 +830,8 @@ private fun buildScene(
         durationMs = source.durationMs ?: DEFAULT_DURATION_MS,
         frames = music.bars,
         bass = music.bass,
+        bands = music.bands,
+        bandHz = music.bandHz,
         fps = PREVIEW_FPS,
         loop = true,
     )
@@ -831,7 +848,7 @@ private fun buildScene(
     val cardKey = CardKey(
         style.format, style.cover, style.has(VideoEffect.VIGNETTE), style.has(VideoEffect.GLOW),
         style.showText, style.showTime, style.bars == BarsStyle.LINE, style.ringBars, artwork,
-        style.coverPulse > 0.01f,
+        style.pulsing,
     )
     val cardLayer = if (previous != null && previous.cardKey == cardKey) {
         previous.cardLayer
@@ -843,6 +860,7 @@ private fun buildScene(
     card.ringLayer?.setHasMipMap(true)
     card.raysLayer?.setHasMipMap(true)
     card.coverLayer?.setHasMipMap(true)
+    card.textLayer?.setHasMipMap(true)
     card.vinyl?.setHasMipMap(true)
     card.particles?.setHasMipMap(true)
     card.grain?.setHasMipMap(true)

@@ -71,16 +71,34 @@ enum class BarsStyle(val title: String) {
 }
 
 /**
- * Подо что бьётся обложка. Разделение по частотам: голос и гитара звучат в похожих частотах,
- * поэтому они немного «слышат» друг друга.
+ * Подо что «танцует» обложка — можно выбрать несколько сразу, у каждого своя сила.
+ * Разделение по частотам: голос и гитара звучат в похожих частотах, поэтому они немного
+ * «слышат» друг друга.
  */
 enum class PulseSource(val title: String, val hint: String, val fromHz: Float, val toHz: Float) {
-    BEAT("Бит", "Бочка и бас — классические удары", 0f, 0f),
-    DRUMS("Барабаны", "Малый барабан, бас-гитара", 120f, 400f),
+    BEAT("Бит", "Бочка и бас — главные удары", 0f, 150f),
+    DRUMS("Барабаны", "Малый барабан и том-томы", 150f, 400f),
     GUITAR("Гитара", "Гитары и клавишные", 300f, 2000f),
     VOICE("Вокал", "Голос певца", 700f, 3500f),
     HIGH("Тарелки", "Хай-хэты, тарелки, «тс»", 5000f, 16000f),
-    ALL("Вся песня", "Общая громкость", 0f, 20000f),
+    ALL("Вся песня", "Любой удар в песне", 0f, 20000f),
+    ;
+
+    companion object {
+        /** Сила, с которой включается новый источник. */
+        const val DEFAULT_STRENGTH = 0.6f
+
+        /** «BEAT:0.60;HIGH:0.40» → карта (для настроек). */
+        fun parse(text: String?): Map<PulseSource, Float> = text.orEmpty().split(';').mapNotNull { part ->
+            val (name, value) = part.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+            val source = entries.firstOrNull { it.name == name } ?: return@mapNotNull null
+            val strength = value.toFloatOrNull()?.coerceIn(0f, 1f) ?: return@mapNotNull null
+            source to strength
+        }.toMap()
+
+        fun format(pulses: Map<PulseSource, Float>): String =
+            pulses.entries.joinToString(";") { (source, strength) -> "${source.name}:$strength" }
+    }
 }
 
 /** Куда идёт градиент фона. */
@@ -173,9 +191,8 @@ data class VideoStyle(
     val raysColor: Int = 0xFFFFFFFF.toInt(),
     /** Скорость вращения пластинки: 0 — еле крутится, 0,5 — обычная, 1 — быстро. */
     val vinylSpeed: Float = 0.5f,
-    /** Обложка «бьётся» под бит: 0 — стоит на месте, 1 — сильно. */
-    val coverPulse: Float = 0f,
-    val pulseSource: PulseSource = PulseSource.BEAT,
+    /** «Танец» обложки: подо что она прыгает и как сильно (0..1). Пусто — стоит на месте. */
+    val pulses: Map<PulseSource, Float> = emptyMap(),
     val effects: Set<VideoEffect> = setOf(VideoEffect.VIGNETTE),
     val particles: ParticleSettings = ParticleSettings(),
     /** Сила полосок по частотам: бас, низкие, голос, высокие. */
@@ -195,6 +212,13 @@ data class VideoStyle(
 
     /** Лучи на самом деле рисуются (только у круглой обложки). */
     val showRays: Boolean get() = rays && roundCover
+
+    /** Обложка на самом деле прыгает под музыку. */
+    val pulsing: Boolean get() = cover != CoverShape.NONE && pulses.values.any { it > 0.01f }
+
+    /** Включить или выключить «танец» под [source]. */
+    fun togglePulse(source: PulseSource): VideoStyle =
+        copy(pulses = if (source in pulses) pulses - source else pulses + (source to PulseSource.DEFAULT_STRENGTH))
 
     fun toggle(effect: VideoEffect) = copy(effects = if (effect in effects) effects - effect else effects + effect)
 }
@@ -241,8 +265,13 @@ class VideoStyleStore(private val context: Context) {
             raysHeight = prefs.float("rays_height", d.raysHeight),
             raysColor = prefs.getInt("rays_color", d.raysColor),
             vinylSpeed = prefs.float("vinyl_speed", d.vinylSpeed),
-            coverPulse = prefs.float("cover_pulse", d.coverPulse),
-            pulseSource = enumOr(prefs.getString("pulse_source", null), d.pulseSource),
+            pulses = if (prefs.contains("pulses")) {
+                PulseSource.parse(prefs.getString("pulses", null))
+            } else {
+                // Прошлая версия: одна сила и один источник.
+                val old = prefs.float("cover_pulse", 0f)
+                if (old > 0.01f) mapOf(enumOr(prefs.getString("pulse_source", null), PulseSource.BEAT) to old) else d.pulses
+            },
             effects = storedEffects
                 ?.mapNotNull { name -> VideoEffect.entries.firstOrNull { it.name == name } }
                 ?.toSet()
@@ -296,8 +325,7 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("rays_height", style.raysHeight)
             .putInt("rays_color", style.raysColor)
             .putFloat("vinyl_speed", style.vinylSpeed)
-            .putFloat("cover_pulse", style.coverPulse)
-            .putString("pulse_source", style.pulseSource.name)
+            .putString("pulses", PulseSource.format(style.pulses))
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)
             .putString("cover", style.cover.name)

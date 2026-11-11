@@ -20,6 +20,8 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import dev.bogjot.music.domain.BandGains
+import dev.bogjot.music.domain.BarBoost
+import dev.bogjot.music.domain.CoverDance
 import dev.bogjot.music.domain.ImageMath
 import dev.bogjot.music.domain.ParticleField
 import dev.bogjot.music.domain.ParticleKind
@@ -45,7 +47,9 @@ import kotlin.random.Random
  *
  * Внешний вид задаёт [VideoStyle]. Кадр собирается из слоёв (снизу вверх):
  * [drawBackground] — фон, [particles] — частицы, [drawCard] — виньетка, свечение, обложка и подписи,
- * [vinyl] — крутящаяся пластинка, [strip] — полоса длительности, [grain] — зерно плёнки.
+ * [raysLayer] — лучи, [coverLayer] — обложка, которая прыгает под музыку (тогда подписи — отдельно,
+ * [textLayer], поверх неё), [vinyl] — крутящаяся пластинка, [ringLayer] — кольцо полосок,
+ * [strip] — полоса длительности, [grain] — зерно плёнки.
  * Неподвижные слои рисуются один раз, остальные — для каждого кадра ([drawFrame] — всё вместе).
  *
  * Движется всё плавно: фон может медленно наезжать или «дышать» на басах, но карточка с
@@ -60,6 +64,9 @@ class VideoCard(
     private val durationMs: Long,
     private val frames: List<FloatArray>,
     bass: FloatArray,
+    /** Громкость частотных полос по кадрам (дБ) и их частоты — для «танца» обложки ([CoverDance]). */
+    private val bands: List<FloatArray> = emptyList(),
+    private val bandHz: FloatArray = FloatArray(0),
     private val fps: Int,
     /** Для превью: разбор звука короткий и повторяется по кругу. */
     private val loop: Boolean = false,
@@ -348,17 +355,20 @@ class VideoCard(
 
         if (hasCover && !pulsing) drawCover(canvas, coverRect)
 
-        if (style.showText) {
-            canvas.save()
-            canvas.translate(contentLeft.toFloat(), titleTop.toFloat())
-            titleLayout.draw(canvas)
-            canvas.restore()
-            canvas.save()
-            canvas.translate(contentLeft.toFloat(), artistTop.toFloat())
-            artistLayout.draw(canvas)
-            canvas.restore()
-        }
+        if (style.showText && !pulsing) drawText(canvas, contentLeft.toFloat(), titleTop.toFloat())
         return bitmap
+    }
+
+    /** Название и исполнитель; верх названия — в ([x], [y]). */
+    private fun drawText(canvas: Canvas, x: Float, y: Float) {
+        canvas.save()
+        canvas.translate(x, y)
+        titleLayout.draw(canvas)
+        canvas.restore()
+        canvas.save()
+        canvas.translate(x, y + (artistTop - titleTop))
+        artistLayout.draw(canvas)
+        canvas.restore()
     }
 
     /** Свечение или тень и сама обложка (у пластинки — только свечение: она рисуется отдельно) в [rect]. */
@@ -426,36 +436,30 @@ class VideoCard(
     /** Секунд на оборот: ползунок «Скорость вращения» (середина — 8 с, края — в 4 раза медленнее/быстрее). */
     private val vinylTurnSeconds = VINYL_TURN_SECONDS / ParticleField.scaleFor(style.vinylSpeed, 4f)
 
-    // ---------- Обложка бьётся под бит ----------
+    // ---------- Обложка танцует под музыку ----------
 
-    /** Обложка не в общем слое, а отдельно — чтобы увеличиваться на ударах. */
-    private val pulsing = hasCover && style.coverPulse > 0.01f
+    /** Обложка (и подписи) не в общем слое, а отдельно — чтобы прыгать под музыку. */
+    private val pulsing = hasCover && style.pulsing
 
-    /** Удары: бас резко выше своего среднего — сразу вверх, затем быстро (~0,15 с) спадает. */
-    private val beat: FloatArray = if (pulsing) beats(pulseLevels(bass)) else FloatArray(0)
-
-    /** Громкость выбранных частот ([VideoStyle.pulseSource]) по кадрам, 0..1. */
-    private fun pulseLevels(bass: FloatArray): FloatArray {
-        val source = style.pulseSource
-        if (source == PulseSource.BEAT || frames.isEmpty()) return bass
-        val n = frames[0].size
-        val hz = dev.bogjot.music.domain.SpectrumAnalyzer.barFrequencies(n, true)
-        var picked = (0 until n).filter { hz[it] >= source.fromHz && hz[it] <= source.toHz }
-        if (picked.isEmpty()) {
-            val mid = kotlin.math.sqrt(max(source.fromHz, 1f) * source.toHz)
-            picked = listOf((0 until n).minByOrNull { kotlin.math.abs(hz[it] - mid) } ?: 0)
+    /** Прыжки под каждый выбранный инструмент ([CoverDance]) и их сила. */
+    private val dances: List<Pair<Float, FloatArray>> = if (pulsing) {
+        PulseSource.entries.mapNotNull { source ->
+            val strength = style.pulses[source]?.takeIf { it > 0.01f } ?: return@mapNotNull null
+            strength to CoverDance.track(bands, bandHz, source.fromHz, source.toHz, fps, loop)
         }
-        val raw = FloatArray(frames.size) { f -> picked.sumOf { frames[f][it].toDouble() }.toFloat() / picked.size }
-        // Тихие частоты (например, тарелки) растягиваем, чтобы удары были заметны.
-        val top = raw.sorted().let { it[(it.size * 0.95f).toInt().coerceIn(0, it.size - 1)] }.coerceAtLeast(0.05f)
-        return FloatArray(raw.size) { (raw[it] / top).coerceIn(0f, 1f) }
+    } else {
+        emptyList()
     }
 
     /** Во сколько раз увеличить обложку в момент [timeUs] (1 — обычный размер). */
-    fun coverScale(timeUs: Long): Float =
-        if (pulsing) 1f + style.coverPulse * MAX_PULSE * valueAt(beat, timeUs) else 1f
+    fun coverScale(timeUs: Long): Float {
+        if (dances.isEmpty()) return 1f
+        var extra = 0f
+        for ((strength, curve) in dances) extra += strength * MAX_PULSE * curveAt(curve, timeUs)
+        return (1f + extra).coerceIn(MIN_COVER_SCALE, MAX_COVER_SCALE)
+    }
 
-    /** Обложка со свечением/тенью отдельным слоем (только если она бьётся под бит). */
+    /** Обложка со свечением/тенью отдельным слоем (только если она прыгает под музыку). */
     val coverLayer: Bitmap? = if (pulsing) {
         val side = (coverSize * COVER_LAYER).roundToInt()
         Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { bitmap ->
@@ -466,17 +470,28 @@ class VideoCard(
         null
     }
 
-    private fun beats(values: FloatArray): FloatArray {
-        val avgK = 1f - exp(-1000f / fps / 500f)
-        val down = 1f - exp(-1000f / fps / 150f)
-        var avg = 0f
-        var v = 0f
-        return FloatArray(values.size) { i ->
-            val hit = ((values[i] - avg * 0.85f) * 3f).coerceIn(0f, 1f)
-            avg += (values[i] - avg) * avgK
-            v = if (hit > v) hit else v + (hit - v) * down
-            v
-        }
+    /** Название и исполнитель отдельным слоем — поверх прыгающей обложки (только если она прыгает). */
+    val textLayer: Bitmap? = if (pulsing && style.showText) {
+        Bitmap.createBitmap(contentWidth, max(1, textHeight), Bitmap.Config.ARGB_8888).also { drawText(Canvas(it), 0f, 0f) }
+    } else {
+        null
+    }
+
+    /** Середина слоя с подписями по вертикали (в пикселях кадра). */
+    val textCenterY: Float get() = titleTop + textHeight / 2f
+
+    /**
+     * Неподвижный «скелет» кадра — карточка [card] вместе с обложкой, пластинкой и подписями
+     * (если они отдельными слоями): подсказка, где что, когда рисуешь пальцем.
+     */
+    fun drawGuide(card: Bitmap): Bitmap {
+        if (coverLayer == null && vinyl == null && textLayer == null) return card
+        val out = card.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        coverLayer?.let { canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint) }
+        vinyl?.let { canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint) }
+        textLayer?.let { canvas.drawBitmap(it, contentLeft.toFloat(), titleTop.toFloat(), layerPaint) }
+        return out
     }
 
     // ---------- Лучи вокруг круглой обложки ----------
@@ -558,16 +573,38 @@ class VideoCard(
 
     // ---------- Полоса длительности ----------
 
-    /** Полоса с полосками и временем; перерисовывается каждый кадр. */
-    val strip: Bitmap = Bitmap.createBitmap(contentWidth + 2 * STRIP_PAD, max(1, stripHeight), Bitmap.Config.ARGB_8888)
+    /**
+     * Сколько места над полосой могут занять полоски, которые выпрыгивают выше обычного
+     * («Сила» больше ×1 или сила частоты больше 100 %): до подписи над полосой (или до обложки).
+     */
+    private val stripLift: Int = if (ringMode || style.bars == BarsStyle.LINE || !hasStrip) {
+        0
+    } else {
+        val ceiling = when {
+            style.showText -> artistTop + artistLayout.height + LIFT_GAP
+            hasCover -> (coverRect.bottom + LIFT_GAP).roundToInt()
+            else -> stripTop - barsHeight
+        }
+        (stripTop - ceiling).coerceAtLeast(0)
+    }
+
+    /** До какой высоты (в долях обычной) могут допрыгнуть полоски. */
+    private val barsReach: Float = 1f + stripLift / max(1f, barsHeight - MIN_BAR)
+
+    /** Общая «Сила» полосок (×0,25..×4, середина ползунка — ×1). */
+    private val barsStrength: Float = ParticleField.scaleFor(style.barsStrength, 4f)
+
+    /** Полоса с полосками и временем (сверху — запас для высоких полосок); перерисовывается каждый кадр. */
+    val strip: Bitmap = Bitmap.createBitmap(contentWidth + 2 * STRIP_PAD, max(1, stripHeight + stripLift), Bitmap.Config.ARGB_8888)
     private val stripCanvas = Canvas(strip)
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barRect = RectF()
     private val wavePath = Path()
     private var drawnStripFrame = -1
 
-    /** Середина полосы по вертикали (в пикселях кадра). */
-    val stripCenterY: Float get() = stripTop + stripHeight / 2f
+    /** Верх слоя полосы (с запасом для высоких полосок) и его середина — в пикселях кадра. */
+    val stripLayerTop: Int get() = stripTop - stripLift
+    val stripCenterY: Float get() = stripLayerTop + (stripHeight + stripLift) / 2f
 
     private val gradientShader: Shader? = if (style.barsColor == BarsColor.GRADIENT) {
         LinearGradient(
@@ -653,6 +690,10 @@ class VideoCard(
             return
         }
 
+        // Над полосками — запас для тех, что выпрыгивают выше обычного.
+        canvas.save()
+        canvas.translate(0f, stripLift.toFloat())
+        val heights = barHeights(levels)
         val progress = if (durationMs > 0) (timeUs / 1000f / durationMs).coerceIn(0f, 1f) else 0f
         val left = STRIP_PAD.toFloat()
         val right = left + contentWidth
@@ -663,15 +704,16 @@ class VideoCard(
             drawLine(canvas, left, right, playedX)
         } else {
             // Ещё не сыгранное — полупрозрачное, сыгранное — яркое (граница идёт плавно).
+            val top = -stripLift.toFloat()
             canvas.save()
-            canvas.clipRect(playedX, 0f, strip.width.toFloat(), barsHeight.toFloat())
+            canvas.clipRect(playedX, top, strip.width.toFloat(), barsHeight.toFloat())
             setBarPaint(played = false)
-            drawLevels(canvas, levels, phase)
+            drawLevels(canvas, heights, phase)
             canvas.restore()
             canvas.save()
-            canvas.clipRect(0f, 0f, playedX, barsHeight.toFloat())
+            canvas.clipRect(0f, top, playedX, barsHeight.toFloat())
             setBarPaint(played = true)
-            drawLevels(canvas, levels, phase)
+            drawLevels(canvas, heights, phase)
             canvas.restore()
         }
 
@@ -682,13 +724,32 @@ class VideoCard(
             timePaint.textAlign = Paint.Align.RIGHT
             canvas.drawText(formatTime(durationMs), right, baseline, timePaint)
         }
+        canvas.restore()
     }
 
-    private fun drawLevels(canvas: Canvas, levels: FloatArray?, phase: Float) {
+    private var heightBuffer = FloatArray(0)
+
+    /** Высоты полосок в долях обычной (громкие при большой «Силе» — выше 1, до [barsReach]). */
+    private fun barHeights(levels: FloatArray?): FloatArray {
         val count = levels?.size ?: DEFAULT_BARS
+        if (heightBuffer.size != count) heightBuffer = FloatArray(count)
+        if (levels == null) {
+            heightBuffer.fill(0f)
+            return heightBuffer
+        }
+        return BarBoost.heights(levels, barGains, barsStrength, barsReach, heightBuffer)
+    }
+
+    /**
+     * Полоски по высотам [heights] (1 — обычная высота полосы). Выше 1 полоска растёт только
+     * вверх — в запас над полосой.
+     */
+    private fun drawLevels(canvas: Canvas, heights: FloatArray, phase: Float) {
+        val count = heights.size
         val step = contentWidth.toFloat() / count
         val center = barsHeight / 2f
-        fun level(i: Int): Float = levelOf(levels, i)
+        val range = barsHeight - MIN_BAR
+        fun level(i: Int): Float = heights[i]
         fun x(i: Int) = STRIP_PAD + i * step
 
         barPaint.style = Paint.Style.FILL
@@ -696,16 +757,18 @@ class VideoCard(
             BarsStyle.COLUMNS, BarsStyle.THIN -> {
                 val w = if (style.bars == BarsStyle.THIN) max(3f, step * 0.26f) else step * 0.62f
                 for (i in 0 until count) {
-                    val h = MIN_BAR + level(i) * (barsHeight - MIN_BAR)
+                    val l = level(i)
+                    val h = MIN_BAR + min(l, 1f) * range
+                    val above = max(l - 1f, 0f) * range
                     val left = x(i) + (step - w) / 2
-                    barRect.set(left, center - h / 2, left + w, center + h / 2)
+                    barRect.set(left, center - h / 2 - above, left + w, center + h / 2)
                     canvas.drawRoundRect(barRect, w / 2, w / 2, barPaint)
                 }
             }
             BarsStyle.EQUALIZER -> {
                 val w = step * 0.62f
                 for (i in 0 until count) {
-                    val h = MIN_BAR + level(i) * (barsHeight - MIN_BAR)
+                    val h = MIN_BAR + level(i) * range
                     val left = x(i) + (step - w) / 2
                     barRect.set(left, barsHeight - h, left + w, barsHeight.toFloat())
                     canvas.drawRoundRect(barRect, w / 2, w / 2, barPaint)
@@ -717,9 +780,11 @@ class VideoCard(
                 val maxDots = max(1, floor((barsHeight - 2 * r) / gap).toInt() + 1)
                 for (i in 0 until count) {
                     val n = max(1, (level(i) * maxDots).roundToInt())
+                    val normal = min(n, maxDots)
                     val cx = x(i) + step / 2
+                    // Снизу вверх: обычная стопка по центру, лишние точки — выше неё.
                     for (k in 0 until n) {
-                        canvas.drawCircle(cx, center + (k - (n - 1) / 2f) * gap, r, barPaint)
+                        canvas.drawCircle(cx, center + ((normal - 1) / 2f - k) * gap, r, barPaint)
                     }
                 }
             }
@@ -736,7 +801,10 @@ class VideoCard(
                     val pos = (px / step - 0.5f).coerceIn(0f, count - 1f)
                     val i = pos.toInt()
                     val a = level(i) + (level(min(i + 1, count - 1)) - level(i)) * (pos - i)
-                    val y = center + max(a, 0.04f) * amplitude * sin(2f * PI.toFloat() * px / WAVELENGTH + phase)
+                    val wave = sin(2f * PI.toFloat() * px / WAVELENGTH + phase)
+                    // Вверх волна может уйти в запас над полосой, вниз — не дальше обычного.
+                    val size = if (wave < 0f) max(a, 0.04f) else min(max(a, 0.04f), 1f)
+                    val y = center + size * amplitude * wave
                     if (px == 0f) wavePath.moveTo(STRIP_PAD + px, y) else wavePath.lineTo(STRIP_PAD + px, y)
                     px += 3f
                 }
@@ -797,7 +865,8 @@ class VideoCard(
         ringLayer?.eraseColor(Color.TRANSPARENT)
         val levels = levelsAt(frame)
         val c = ringSide / 2f
-        val inner = coverSize / 2f + coverSize * RING_GAP
+        // Кольцо отодвигается вместе с прыгающей обложкой.
+        val inner = coverSize / 2f * coverScale(timeUs) + coverSize * RING_GAP
         val depth = min(coverSize * RING_DEPTH * ParticleField.scaleFor(style.barsStrength, 4f), c - inner - 4f).coerceAtLeast(MIN_BAR)
         val progress = if (durationMs > 0) (timeUs / 1000f / durationMs).coerceIn(0f, 1f) else 0f
         val playedDegrees = progress * 360f
@@ -1084,9 +1153,10 @@ class VideoCard(
             drawRing(timeUs)
             canvas.drawBitmap(it, (width - it.width) / 2f, ringCenterY - it.height / 2f, layerPaint)
         }
+        textLayer?.let { canvas.drawBitmap(it, contentLeft.toFloat(), titleTop.toFloat(), layerPaint) }
         if (hasStrip) {
             drawStrip(timeUs)
-            canvas.drawBitmap(strip, (width - strip.width) / 2f, stripTop.toFloat(), layerPaint)
+            canvas.drawBitmap(strip, (width - strip.width) / 2f, stripLayerTop.toFloat(), layerPaint)
         }
         grain?.let {
             drawGrain(timeUs)
@@ -1108,6 +1178,17 @@ class VideoCard(
         val next = if (loop) (i + 1) % n else min(i + 1, n - 1)
         val value = (values[i] + (values[next] - values[i]) * (position - i)).coerceIn(0f, 1f)
         return value * value * (3f - 2f * value)
+    }
+
+    /** Значение кривой по кадрам в момент [timeUs]: между кадрами — по прямой, без сглаживания. */
+    private fun curveAt(values: FloatArray, timeUs: Long): Float {
+        if (values.isEmpty()) return 0f
+        val n = values.size
+        var position = timeUs * fps / 1_000_000f
+        position = if (loop) position % n else position.coerceIn(0f, n - 1f)
+        val i = position.toInt().coerceIn(0, n - 1)
+        val next = if (loop) (i + 1) % n else min(i + 1, n - 1)
+        return values[i] + (values[next] - values[i]) * (position - i)
     }
 
     /** Ещё более плавная огибающая баса: нарастает за ~0,15 с, спадает за ~0,6 с. */
@@ -1206,8 +1287,12 @@ class VideoCard(
         /** «Дыхание»: удар баса увеличивает фон не больше чем на 3 %. */
         private const val BREATH_ZOOM = 0.03f
         private const val VINYL_TURN_SECONDS = 8f
-        /** На самом сильном ударе (ползунок на максимуме) обложка больше на 14 %. */
-        private const val MAX_PULSE = 0.14f
+        /** На сильном ударе при силе 100 % обложка больше на 30 % (несколько инструментов — складываются). */
+        private const val MAX_PULSE = 0.3f
+        private const val MIN_COVER_SCALE = 0.85f
+        private const val MAX_COVER_SCALE = 1.6f
+        /** Высокие полоски не доходят до подписи на столько пикселей. */
+        private const val LIFT_GAP = 14
         /** Слой обложки больше её самой — чтобы влезли свечение и тень. */
         private const val COVER_LAYER = 1.5f
         private const val RAYS = 220

@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
@@ -11,6 +12,10 @@ import kotlin.math.sin
  * 120 ударов в минуту — бочка на каждую долю, малый барабан на 2 и 4, тарелки между долями,
  * и «голос», который плавно гуляет. Полоски и бас — в той же раскладке, что у [SpectrumAnalyzer]
  * (зеркально: басы в середине).
+ *
+ * Для «танца» обложки ([Spectrum.bands]) у каждого инструмента — свои удары в своих частотах:
+ * бочка, малый барабан, гитара (свой ритм), голос (слоги) и тарелки, — чтобы в превью было видно,
+ * чем «Гитара» отличается от «Тарелок».
  *
  * Всё повторяется ровно каждые [LOOP_SECONDS] секунд, так что превью можно крутить по кругу
  * без скачков.
@@ -63,8 +68,58 @@ object PreviewMusic {
                 }
             }
         }
-        return Spectrum(result, bass)
+        val hz = bandHz(bands)
+        return Spectrum(result, bass, danceBands(fps, frames, hz), hz)
     }
+
+    /** Середины частотных полос — как у [SpectrumAnalyzer] (40 Гц … 12 кГц). */
+    private fun bandHz(bands: Int): FloatArray = FloatArray(bands) { b ->
+        (40.0 * (12_000.0 / 40.0).pow((b + 0.5) / bands)).toFloat()
+    }
+
+    /** Громкость полос (дБ) по кадрам: каждый инструмент бьёт в своих частотах. */
+    private fun danceBands(fps: Int, frames: Int, hz: FloatArray): List<FloatArray> = List(frames) { f ->
+        val t = f.toFloat() / fps
+        val kick = hit(t, 0.5f, 0f, 0.08f)
+        val snare = hit(t, 1f, 0.5f, 0.1f)
+        val hat = hit(t, 0.5f, 0.25f, 0.04f)
+        // Гитара — свой ломаный ритм (такт 2 с), голос — слоги фразы (4 с).
+        val guitar = GUITAR.maxOf { hit(t, 2f, it, 0.16f) }
+        val voice = VOICE.maxOf { hit(t, 4f, it, 0.13f) }
+        FloatArray(hz.size) { b ->
+            val x = hz[b]
+            val level = band(x, 0f, 150f) * kick +
+                band(x, 150f, 400f) * snare + 0.35f * band(x, 2_000f, 6_000f) * snare +
+                band(x, 300f, 2_000f) * 0.8f * guitar +
+                band(x, 700f, 3_500f) * 0.9f * voice +
+                band(x, 5_000f, 16_000f) * hat
+            -60f + 45f * level.coerceIn(0f, 1.2f) + 2f * wave(t, 3 + b % 5, b * 0.9f)
+        }
+    }
+
+    /** Удар раз в [period] секунд со сдвигом [offset]: резко вверх, затухает за [decay] с. */
+    private fun hit(t: Float, period: Float, offset: Float, decay: Float): Float {
+        val since = ((t - offset) % period + period) % period
+        return exp(-since / decay)
+    }
+
+    /** 1 внутри [fromHz]..[toHz], плавно спадает за пол-октавы снаружи. */
+    private fun band(hz: Float, fromHz: Float, toHz: Float): Float {
+        val x = kotlin.math.ln(max(hz, 1f))
+        val from = kotlin.math.ln(max(fromHz, 1f))
+        val to = kotlin.math.ln(toHz)
+        val edge = 0.35f
+        return when {
+            x < from -> (1f - (from - x) / edge).coerceIn(0f, 1f)
+            x > to -> (1f - (x - to) / edge).coerceIn(0f, 1f)
+            else -> 1f
+        }
+    }
+
+    /** Когда бьёт гитара в такте (секунды от начала такта). */
+    private val GUITAR = floatArrayOf(0f, 0.375f, 0.75f, 1.25f, 1.5f)
+    /** Слоги голоса во фразе. */
+    private val VOICE = floatArrayOf(0.1f, 0.45f, 0.8f, 1.3f, 1.65f, 2.4f, 2.75f, 3.1f)
 
     /** Синус, который за [LOOP_SECONDS] делает ровно [cycles] колебаний. */
     private fun wave(t: Float, cycles: Int, phase: Float = 0f): Float =

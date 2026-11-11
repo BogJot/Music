@@ -12,7 +12,17 @@ import java.io.IOException
 import java.nio.ByteOrder
 
 /** Полоски и сила баса для каждого кадра видео, и точная длительность звука. */
-class AudioAnalysis(val frames: List<FloatArray>, val bass: FloatArray, val durationMs: Long)
+/**
+ * Разбор песни: полоски и бас по кадрам, а также «сырая» громкость частотных полос ([bands], дБ)
+ * и их частоты ([bandHz]) — по ним обложка «танцует» под выбранные инструменты.
+ */
+class AudioAnalysis(
+    val frames: List<FloatArray>,
+    val bass: FloatArray,
+    val durationMs: Long,
+    val bands: List<FloatArray> = emptyList(),
+    val bandHz: FloatArray = FloatArray(0),
+)
 
 /**
  * Декодирует звук файла (m4a / webm — что угодно, что умеет телефон) и считает высоту
@@ -109,7 +119,7 @@ object AudioAnalyzer {
             val a = analyzer ?: throw IOException("не удалось прочитать звук")
             onProgress(1f)
             val spectrum = a.finish()
-            return AudioAnalysis(spectrum.bars, spectrum.bass, samples * 1000 / sampleRate)
+            return AudioAnalysis(spectrum.bars, spectrum.bass, samples * 1000 / sampleRate, spectrum.bands, spectrum.bandHz)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

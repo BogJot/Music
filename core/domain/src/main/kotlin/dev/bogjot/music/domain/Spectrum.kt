@@ -15,8 +15,16 @@ import kotlin.math.sqrt
 /**
  * Результат разбора песни для видео: для каждого кадра — высота каждой полоски (0..1)
  * и сила баса (0..1; плавный «удар» на каждую бочку).
+ *
+ * [bands] — «сырая» громкость каждой частотной полосы по кадрам (дБ, без сглаживания), [bandHz] —
+ * середина каждой полосы в герцах. По ним обложка «танцует» под нужный инструмент ([CoverDance]).
  */
-class Spectrum(val bars: List<FloatArray>, val bass: FloatArray)
+class Spectrum(
+    val bars: List<FloatArray>,
+    val bass: FloatArray,
+    val bands: List<FloatArray> = emptyList(),
+    val bandHz: FloatArray = FloatArray(0),
+)
 
 /**
  * Полоски и бас для видео.
@@ -105,7 +113,13 @@ class SpectrumAnalyzer(
         }
         val count = min(frames, levels.size)
         val bass = bassEnvelope(count)
-        return Spectrum(shapeBars(count, bass), bass)
+        return Spectrum(shapeBars(count, bass), bass, levels.subList(0, count).toList(), bandCenters())
+    }
+
+    /** Середина каждой полосы в герцах (среднее геометрическое её краёв). */
+    private fun bandCenters(): FloatArray {
+        val binHz = sampleRate.toDouble() / fftSize
+        return FloatArray(bands) { b -> (sqrt(edges[b].toDouble() * max(edges[b + 1], edges[b] + 1)) * binHz).toFloat() }
     }
 
     private fun windowEnd(frame: Long): Long = frame * sampleRate / fps + fftSize / 2
