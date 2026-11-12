@@ -88,6 +88,10 @@ import dev.bogjot.music.video.BackgroundKind
 import dev.bogjot.music.video.BarsColor
 import dev.bogjot.music.video.BarsStyle
 import dev.bogjot.music.video.CoverShape
+import dev.bogjot.music.video.CoverLayout
+import dev.bogjot.music.video.LyricsAppear
+import dev.bogjot.music.video.LyricsFont
+import dev.bogjot.music.sources.ytm.LyricLine
 import dev.bogjot.music.video.GradientDirection
 import dev.bogjot.music.video.ParticleColor
 import dev.bogjot.music.video.ParticleSettings
@@ -121,6 +125,7 @@ fun VideoEditorHost(main: MainViewModel) {
 private enum class EditorTab(val title: String) {
     BACKGROUND("Фон"),
     COVER("Обложка"),
+    LYRICS("Текст"),
     BARS("Полоски"),
     PARTICLES("Частицы"),
     EFFECTS("Эффекты"),
@@ -148,6 +153,10 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     val scope = rememberCoroutineScope()
     val artwork = customCover ?: songArtwork
     val defaults = remember { VideoStyle() }
+    /** Текст песни: null — ещё ищем, пустой список — не нашли. */
+    var lyricsFound by remember { mutableStateOf<dev.bogjot.music.sources.ytm.Lyrics?>(null) }
+    var lyricsSearched by remember { mutableStateOf(false) }
+    val lyricLines: List<LyricLine> = lyricsFound?.takeIf { it.synced }?.lines.orEmpty()
     /** Цвета для фона и рисунка: сначала два цвета обложки, потом обычные. */
     val swatches = remember(artwork) {
         val accent = VideoCard.accentColor(artwork)
@@ -158,15 +167,19 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
         songArtwork = main.videoArtwork(source.artworkUrl)
         artworkLoaded = true
     }
+    LaunchedEffect(source.playbackUrl) {
+        lyricsFound = main.videoLyrics(source)
+        lyricsSearched = true
+    }
     LaunchedEffect(backgroundVersion) {
         customBackground = withContext(Dispatchers.IO) { runCatching { main.videoStyles.loadCustomBackground() }.getOrNull() }
     }
-    LaunchedEffect(style, artwork, customBackground, artworkLoaded) {
+    LaunchedEffect(style, artwork, customBackground, artworkLoaded, lyricLines) {
         if (!artworkLoaded) return@LaunchedEffect
         delay(90) // пока двигают ползунок, не пересобираем на каждый шаг
         val previous = scene
         val built = withContext(Dispatchers.Default) {
-            runCatching { buildScene(previous, source, style, artwork, customBackground, music) }.getOrNull()
+            runCatching { buildScene(previous, source, style, artwork, customBackground, music, lyricLines) }.getOrNull()
         }
         if (built != null) scene = built
     }
@@ -349,6 +362,17 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill(c.title, selected = style.cover == c) { style = style.copy(cover = c) }
                             }
                         }
+                        if (style.cover != CoverShape.NONE) {
+                            Section(
+                                "Где обложка",
+                                hint = "«Слева, половинка» — видна половина обложки у левого края, а справа идёт текст песни " +
+                                    "(настройки — во вкладке «Текст»).",
+                            ) {
+                                CoverLayout.entries.forEach { l ->
+                                    Pill(l.title, selected = style.layout == l) { style = style.copy(layout = l) }
+                                }
+                            }
+                        }
                         Section(
                             "Картинка",
                             hint = "Своя обложка — только для видео. В приложении у песни останется прежняя.",
@@ -422,6 +446,13 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 "%.1f об/с".format(java.util.Locale.US, 1f / (8f / dev.bogjot.music.domain.ParticleField.scaleFor(style.vinylSpeed, 4f))).replace('.', ','),
                                 description = "Влево — медленнее, вправо — быстрее. Середина — обычная скорость",
                             ) { style = style.copy(vinylSpeed = it) }
+                            SliderRow(
+                                "Толщина пластинки",
+                                style.vinylThickness,
+                                percent(style.vinylThickness),
+                                description = "Насколько широкая чёрная пластинка вокруг обложки. Влево — узкий ободок и большая " +
+                                    "обложка, вправо — широкая пластинка и маленькая обложка в середине",
+                            ) { style = style.copy(vinylThickness = it) }
                         }
                         Section("Показывать") {
                             Pill("Название и исполнитель", selected = style.showText) { style = style.copy(showText = !style.showText) }
@@ -436,6 +467,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 raysHeight = defaults.raysHeight,
                                 raysColor = defaults.raysColor,
                                 vinylSpeed = defaults.vinylSpeed,
+                                vinylThickness = defaults.vinylThickness,
+                                layout = defaults.layout,
                                 pulses = defaults.pulses,
                                 pulseEnergy = defaults.pulseEnergy,
                                 pulseSmooth = defaults.pulseSmooth,
@@ -574,6 +607,75 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                         ResetButton("Сбросить частицы") { update(defaults.particles) }
                     }
 
+                    EditorTab.LYRICS -> {
+                        val look = style.lyrics
+                        val status = when {
+                            !lyricsSearched -> "Ищу текст песни…"
+                            lyricsFound == null -> "Текст этой песни не нашёлся — справа будут только название и полоса."
+                            lyricLines.isEmpty() -> "Нашёлся текст без привязки ко времени — в видео он шёл бы невпопад, " +
+                                "поэтому справа будут только название и полоса."
+                            else -> "Текст найден (${lyricsFound?.source}) — строки появляются точно под музыку."
+                        }
+                        Group("Текст песни", hint = status)
+                        if (!style.sideLayout) {
+                            Section(
+                                "Где показывать",
+                                hint = "Текст песни показывается справа от обложки, когда она слева половинкой.",
+                            ) {
+                                Pill("Обложка слева, текст справа", selected = false) {
+                                    style = style.copy(
+                                        layout = CoverLayout.SIDE,
+                                        cover = if (style.cover == CoverShape.NONE) defaults.cover else style.cover,
+                                    )
+                                }
+                            }
+                        }
+                        Section("Шрифт") {
+                            LyricsFont.entries.forEach { f ->
+                                Pill(f.title, selected = look.font == f) { style = style.copy(lyrics = look.copy(font = f)) }
+                            }
+                        }
+                        Section("Начертание", hint = "Можно выбрать несколько.") {
+                            Pill("Жирный", selected = look.bold) { style = style.copy(lyrics = look.copy(bold = !look.bold)) }
+                            Pill("Курсив", selected = look.italic) { style = style.copy(lyrics = look.copy(italic = !look.italic)) }
+                            Pill("ЗАГЛАВНЫЕ", selected = look.caps) { style = style.copy(lyrics = look.copy(caps = !look.caps)) }
+                            Pill("Подчёркнутый", selected = look.underline) {
+                                style = style.copy(lyrics = look.copy(underline = !look.underline))
+                            }
+                            Pill("Тень", selected = look.shadow) { style = style.copy(lyrics = look.copy(shadow = !look.shadow)) }
+                        }
+                        Section("Выравнивание") {
+                            Pill("По левому краю", selected = !look.center) { style = style.copy(lyrics = look.copy(center = false)) }
+                            Pill("По центру", selected = look.center) { style = style.copy(lyrics = look.copy(center = true)) }
+                        }
+                        SliderRow(
+                            "Размер",
+                            look.size,
+                            percent(0.55f + 0.9f * look.size),
+                            description = "Размер текущей строки. Соседние строки — мельче",
+                        ) { style = style.copy(lyrics = look.copy(size = snapMiddle(it))) }
+                        Group("Цвет текста")
+                        ColorRow(look.color, swatches) { style = style.copy(lyrics = look.copy(color = it)) }
+                        Section("Появление строки", hint = "Как появляется каждая новая строка.") {
+                            LyricsAppear.entries.forEach { a ->
+                                Pill(a.title, selected = look.appear == a) { style = style.copy(lyrics = look.copy(appear = a)) }
+                            }
+                        }
+                        SliderRow(
+                            "Покачивание",
+                            look.sway,
+                            if (look.sway < 0.01f) "нет" else percent(look.sway),
+                            description = "Текст плавно качается и чуть плывёт. Влево до конца — стоит на месте",
+                        ) { style = style.copy(lyrics = look.copy(sway = it)) }
+                        Section("Ещё") {
+                            Pill("Подпрыгивает на басах", selected = look.beat) { style = style.copy(lyrics = look.copy(beat = !look.beat)) }
+                            Pill("Соседние строки", selected = look.neighbours) {
+                                style = style.copy(lyrics = look.copy(neighbours = !look.neighbours))
+                            }
+                        }
+                        ResetButton("Сбросить текст") { style = style.copy(lyrics = defaults.lyrics) }
+                    }
+
                     EditorTab.EFFECTS -> {
                         val own = listOf(VideoEffect.VIGNETTE, VideoEffect.GRAIN, VideoEffect.DRIFT, VideoEffect.BREATH)
                         Section("Эффекты", hint = "Можно выбрать несколько. Всё движется плавно, без тряски и вспышек.") {
@@ -644,7 +746,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                     } else {
                         VideoTrim()
                     }
-                    main.startVideo(source, style, customCover, clip)
+                    main.startVideo(source, style, customCover, clip, lyricLines)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                 contentPadding = PaddingValues(vertical = 14.dp),
@@ -862,6 +964,9 @@ private data class CardKey(
     val ring: Boolean,
     val artwork: Bitmap?,
     val pulse: Boolean = false,
+    val layout: CoverLayout = CoverLayout.CENTER,
+    val textCenter: Boolean = false,
+    val lyrics: Boolean = false,
 )
 
 private fun buildScene(
@@ -871,6 +976,7 @@ private fun buildScene(
     artwork: Bitmap?,
     custom: Bitmap?,
     music: Spectrum,
+    lyrics: List<LyricLine>,
 ): PreviewScene {
     val card = VideoCard(
         title = source.title,
@@ -885,6 +991,7 @@ private fun buildScene(
         bandHz = music.bandHz,
         fps = PREVIEW_FPS,
         loop = true,
+        lyrics = lyrics,
     )
     val backgroundKey = BackgroundKey(
         style.format, style.background, style.blur, style.dim, style.has(VideoEffect.BLACK_WHITE),
@@ -899,7 +1006,7 @@ private fun buildScene(
     val cardKey = CardKey(
         style.format, style.cover, style.has(VideoEffect.VIGNETTE), style.has(VideoEffect.GLOW),
         style.showText, style.showTime, style.bars == BarsStyle.LINE, style.ringBars, artwork,
-        style.pulsing,
+        style.pulsing, style.layout, style.lyrics.center, card.hasLyrics,
     )
     val cardLayer = if (previous != null && previous.cardKey == cardKey) {
         previous.cardLayer
@@ -912,6 +1019,7 @@ private fun buildScene(
     card.raysLayer?.setHasMipMap(true)
     card.coverLayer?.setHasMipMap(true)
     card.textLayer?.setHasMipMap(true)
+    card.lyricsLayer?.setHasMipMap(true)
     card.vinyl?.setHasMipMap(true)
     card.particles?.setHasMipMap(true)
     card.grain?.setHasMipMap(true)

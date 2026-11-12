@@ -2,6 +2,7 @@
 
 package dev.bogjot.music.video
 
+import dev.bogjot.music.sources.ytm.LyricLine
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -97,13 +98,19 @@ class VideoExporter(
      * Начать делать видео (если уже делается другое — не начинаем). Возвращает false, если занято.
      * [cover] — своя обложка вместо обложки песни.
      */
-    fun start(source: VideoSource, style: VideoStyle, cover: Bitmap? = null, trim: VideoTrim = VideoTrim()): Boolean {
+    fun start(
+        source: VideoSource,
+        style: VideoStyle,
+        cover: Bitmap? = null,
+        trim: VideoTrim = VideoTrim(),
+        lyrics: List<LyricLine> = emptyList(),
+    ): Boolean {
         if (job?.isActive == true) return false
         val name = "${source.artist} — ${source.title}"
         _state.value = State.Working(name, "Готовлюсь…", 0f)
         job = scope.launch {
             try {
-                val (uri, size) = export(source, style, cover, trim) { stage, fraction ->
+                val (uri, size) = export(source, style, cover, trim, lyrics) { stage, fraction ->
                     _state.value = State.Working(name, stage, fraction)
                 }
                 _state.value = State.Done(name, uri, size)
@@ -134,6 +141,7 @@ class VideoExporter(
         style: VideoStyle,
         cover: Bitmap?,
         trim: VideoTrim,
+        lyrics: List<LyricLine>,
         report: (String, Float) -> Unit,
     ): Pair<Uri, Long> {
         val dir = workDir.apply { deleteRecursively(); mkdirs() }
@@ -194,6 +202,8 @@ class VideoExporter(
             bands = clipBands,
             bandHz = analysis.bandHz,
             fps = FPS,
+            lyrics = lyrics,
+            lyricsOffsetMs = startMs,
         )
         val background = File(dir, "background.png")
         withContext(Dispatchers.Default) {
@@ -240,9 +250,10 @@ class VideoExporter(
             }
         }
 
-        // Положение слоя: середина по горизонтали, [centerY] — в пикселях кадра.
-        fun at(centerY: Float): StaticOverlaySettings.Builder =
-            StaticOverlaySettings.Builder().setBackgroundFrameAnchor(0f, 1f - 2f * centerY / card.height)
+        // Положение слоя: середина — ([centerX], [centerY]) в пикселях кадра.
+        fun at(centerX: Float, centerY: Float): StaticOverlaySettings.Builder =
+            StaticOverlaySettings.Builder()
+                .setBackgroundFrameAnchor(2f * centerX / card.width - 1f, 1f - 2f * centerY / card.height)
 
         val overlays = ArrayList<TextureOverlay>()
 
@@ -258,7 +269,7 @@ class VideoExporter(
 
         // Лучи от обложки — длина по громкости.
         card.raysLayer?.let { rays ->
-            val settings = at(card.coverCenterY).build()
+            val settings = at(card.coverCenterX, card.coverCenterY).build()
             overlays += layer(rays, { settings }) { card.drawRays(it) }
         }
 
@@ -266,7 +277,7 @@ class VideoExporter(
         card.coverLayer?.let { cover ->
             overlays += layer(cover, { t ->
                 val s = card.coverScale(t)
-                at(card.coverCenterY).setScale(s, s).build()
+                at(card.coverCenterX, card.coverCenterY).setScale(s, s).build()
             })
         }
 
@@ -274,25 +285,31 @@ class VideoExporter(
         card.vinyl?.let { vinyl ->
             overlays += layer(vinyl, { t ->
                 val s = card.coverScale(t)
-                at(card.coverCenterY).setRotationDegrees(-card.vinylAngle(t)).setScale(s, s).build()
+                at(card.coverCenterX, card.coverCenterY).setRotationDegrees(-card.vinylAngle(t)).setScale(s, s).build()
             })
         }
 
         // Кольцо полосок вокруг круглой обложки.
         card.ringLayer?.let { ring ->
-            val settings = at(card.ringCenterY).build()
+            val settings = at(card.coverCenterX, card.ringCenterY).build()
             overlays += layer(ring, { settings }) { card.drawRing(it) }
         }
 
         // Подписи поверх прыгающей обложки.
         card.textLayer?.let { text ->
-            val settings = at(card.textCenterY).build()
+            val settings = at(card.textCenterX, card.textCenterY).build()
             overlays += layer(text, { settings })
+        }
+
+        // Текст песни справа от обложки — свой для каждого кадра.
+        card.lyricsLayer?.let { lyrics ->
+            val settings = at(card.lyricsCenterX, card.lyricsCenterY).build()
+            overlays += layer(lyrics, { settings }) { card.drawLyrics(it) }
         }
 
         // Полоса длительности (в режиме кольца — только время) — своя для каждого кадра.
         if (card.hasStrip) {
-            val settings = at(card.stripCenterY).build()
+            val settings = at(card.stripCenterX, card.stripCenterY).build()
             overlays += layer(card.strip, { settings }) { card.drawStrip(it) }
         }
 

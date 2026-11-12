@@ -28,6 +28,7 @@ import dev.bogjot.music.domain.CoverDance
 import dev.bogjot.music.domain.ImageMath
 import dev.bogjot.music.domain.ParticleField
 import dev.bogjot.music.domain.ParticleKind
+import dev.bogjot.music.sources.ytm.LyricLine
 import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.exp
@@ -73,6 +74,10 @@ class VideoCard(
     private val fps: Int,
     /** Для превью: разбор звука короткий и повторяется по кругу. */
     private val loop: Boolean = false,
+    /** Текст песни (показывается в раскладке «слева», только строки с привязкой ко времени). */
+    lyrics: List<LyricLine> = emptyList(),
+    /** С какого места песни начинается видео (мс) — чтобы текст шёл вовремя. */
+    private val lyricsOffsetMs: Long = 0,
 ) {
     val width = style.format.width
     val height = style.format.height
@@ -84,8 +89,38 @@ class VideoCard(
 
     // ---------- Раскладка ----------
 
-    private val contentWidth = min(width - 2 * SIDE, MAX_CONTENT)
-    private val contentLeft = (width - contentWidth) / 2
+    private val hasCover = style.cover != CoverShape.NONE
+
+    /** Полоски кольцом вокруг круглой обложки (вместо полосы внизу). */
+    private val ringMode = style.ringBars
+
+    /** Обложка слева половинкой (её середина — на левом краю кадра), справа — подписи, текст песни и полоса. */
+    private val sideMode = style.sideLayout
+
+    /** Строки текста с привязкой ко времени: текст без времени в видео не показываем — он шёл бы невпопад. */
+    private val lyricLines: List<LyricLine> =
+        if (sideMode) lyrics.filter { it.timeMs != null }.sortedBy { it.timeMs } else emptyList()
+
+    /** Есть ли текст песни в кадре. */
+    val hasLyrics: Boolean = lyricLines.any { it.text.isNotBlank() }
+
+    /** Сторона блока обложки (вместе с кольцом) в раскладке «слева». */
+    private val sideBlock: Int = if (sideMode) {
+        min(height * SIDE_COVER_HEIGHT, width * if (vertical) SIDE_COVER_VERTICAL else SIDE_COVER_WIDE).roundToInt()
+    } else {
+        0
+    }
+
+    /** Отступ сверху и снизу для подписей и полосы в раскладке «слева». */
+    private val sideMargin = if (vertical) 220 else 90
+
+    private val contentLeft: Int =
+        if (sideMode) sideBlock / 2 + SIDE_GAP else (width - min(width - 2 * SIDE, MAX_CONTENT)) / 2
+    private val contentWidth: Int =
+        if (sideMode) width - contentLeft - SIDE_RIGHT else min(width - 2 * SIDE, MAX_CONTENT)
+
+    /** Подписи по левому краю колонки (в раскладке «слева», если текст не по центру). */
+    private val alignLeft = sideMode && !style.lyrics.center
 
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -103,9 +138,6 @@ class VideoCard(
     private val titleLayout = text(title.ifBlank { "—" }, titlePaint, maxLines = if (vertical) 2 else 1)
     private val artistLayout = text(artist.ifBlank { " " }, artistPaint, maxLines = 1)
 
-    /** Полоски кольцом вокруг круглой обложки (вместо полосы внизу). */
-    private val ringMode = style.ringBars
-
     private val barsHeight = when {
         ringMode -> 0
         style.bars == BarsStyle.LINE -> 40
@@ -120,11 +152,12 @@ class VideoCard(
     /** Есть ли полоса внизу (в режиме кольца — только время, если оно включено). */
     val hasStrip: Boolean = stripHeight > 0
     private val textHeight = if (style.showText) titleLayout.height + GAP_TITLE + artistLayout.height else 0
-    private val hasCover = style.cover != CoverShape.NONE
 
     /** Сторона квадрата под обложку; в режиме кольца — обложка вместе с кольцом полосок. */
     private val blockSize: Int = if (!hasCover) {
         0
+    } else if (sideMode) {
+        sideBlock
     } else {
         val margin = if (vertical) 160 else 70
         var other = 0
@@ -146,25 +179,43 @@ class VideoCard(
     val stripTop: Int
 
     init {
-        val textGap = if (hasCover) GAP_COVER else 0
-        val stripGap = if (style.showText) GAP_TEXT else textGap
-        var total = blockSize
-        if (style.showText) total += textGap + textHeight
-        if (hasStrip) total += stripGap + stripHeight
-        var y = (height - total) / 2
-        blockTop = y
-        y += blockSize
-        if (style.showText) y += textGap
-        titleTop = y
-        artistTop = y + titleLayout.height + GAP_TITLE
-        if (style.showText) y += textHeight
-        if (hasStrip) y += stripGap
-        stripTop = y
+        if (sideMode) {
+            blockTop = (height - blockSize) / 2
+            if (hasLyrics) {
+                // Подписи — сверху, полоса — снизу, текст песни — между ними.
+                titleTop = sideMargin
+                stripTop = height - sideMargin - stripHeight
+            } else {
+                var total = if (style.showText) textHeight else 0
+                if (hasStrip) total += (if (style.showText) GAP_TEXT else 0) + stripHeight
+                titleTop = (height - total) / 2
+                stripTop = titleTop + if (style.showText) textHeight + GAP_TEXT else 0
+            }
+            artistTop = titleTop + titleLayout.height + GAP_TITLE
+        } else {
+            val textGap = if (hasCover) GAP_COVER else 0
+            val stripGap = if (style.showText) GAP_TEXT else textGap
+            var total = blockSize
+            if (style.showText) total += textGap + textHeight
+            if (hasStrip) total += stripGap + stripHeight
+            var y = (height - total) / 2
+            blockTop = y
+            y += blockSize
+            if (style.showText) y += textGap
+            titleTop = y
+            artistTop = y + titleLayout.height + GAP_TITLE
+            if (style.showText) y += textHeight
+            if (hasStrip) y += stripGap
+            stripTop = y
+        }
     }
 
+    /** Середина обложки по горизонтали: посередине кадра или на левом краю (видна половинка). */
+    val coverCenterX: Float = if (sideMode) 0f else width / 2f
+
     private val coverRect = RectF(
-        (width - coverSize) / 2f, blockTop + (blockSize - coverSize) / 2f,
-        (width + coverSize) / 2f, blockTop + (blockSize + coverSize) / 2f,
+        coverCenterX - coverSize / 2f, blockTop + (blockSize - coverSize) / 2f,
+        coverCenterX + coverSize / 2f, blockTop + (blockSize + coverSize) / 2f,
     )
 
     /** Середина обложки по вертикали (для слоя с пластинкой). */
@@ -430,6 +481,14 @@ class VideoCard(
 
     // ---------- Пластинка ----------
 
+    /**
+     * Радиус обложки в середине пластинки (доля радиуса пластинки) по ползунку «Толщина пластинки»:
+     * 0 — обложка почти во всю пластинку (узкий ободок), середина — как раньше, 1 — маленькая обложка.
+     */
+    private val vinylLabel: Float = style.vinylThickness.coerceIn(0f, 1f).let { t ->
+        if (t <= 0.5f) 0.86f + (0.36f - 0.86f) * t * 2f else 0.36f + (0.14f - 0.36f) * (t - 0.5f) * 2f
+    }
+
     /** Пластинка с обложкой в середине (только для [CoverShape.VINYL]); крутится целиком. */
     val vinyl: Bitmap? = if (style.cover == CoverShape.VINYL && coverSize > 0) drawVinyl() else null
 
@@ -482,8 +541,9 @@ class VideoCard(
         null
     }
 
-    /** Середина слоя с подписями по вертикали (в пикселях кадра). */
+    /** Середина слоя с подписями (в пикселях кадра). */
     val textCenterY: Float get() = titleTop + textHeight / 2f
+    val textCenterX: Float get() = contentLeft + contentWidth / 2f
 
     /**
      * Неподвижный «скелет» кадра — карточка [card] вместе с обложкой, пластинкой и подписями
@@ -493,8 +553,8 @@ class VideoCard(
         if (coverLayer == null && vinyl == null && textLayer == null) return card
         val out = card.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)
-        coverLayer?.let { canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint) }
-        vinyl?.let { canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint) }
+        coverLayer?.let { canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint) }
+        vinyl?.let { canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint) }
         textLayer?.let { canvas.drawBitmap(it, contentLeft.toFloat(), titleTop.toFloat(), layerPaint) }
         return out
     }
@@ -556,7 +616,7 @@ class VideoCard(
         // Дорожки.
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.5f
-        var r = c * 0.38f
+        var r = c * (vinylLabel + 0.02f)
         var i = 0
         while (r < c * 0.97f) {
             paint.color = if (i % 3 == 0) 0x30FFFFFF else 0x14FFFFFF
@@ -566,7 +626,7 @@ class VideoCard(
         }
         paint.style = Paint.Style.FILL
         // Обложка — «яблоко» в середине.
-        val label = RectF(c - c * 0.36f, c - c * 0.36f, c + c * 0.36f, c + c * 0.36f)
+        val label = RectF(c - c * vinylLabel, c - c * vinylLabel, c + c * vinylLabel, c + c * vinylLabel)
         canvas.save()
         canvas.clipPath(Path().apply { addOval(label, Path.Direction.CW) })
         drawArtwork(canvas, label)
@@ -584,10 +644,13 @@ class VideoCard(
      */
     private val stripLift: Int = if (ringMode || style.bars == BarsStyle.LINE || !hasStrip) {
         0
+    } else if (hasLyrics) {
+        // Над полосой — текст песни: полоски выпрыгивают не так высоко.
+        barsHeight / 2
     } else {
         val ceiling = when {
             style.showText -> artistTop + artistLayout.height + LIFT_GAP
-            hasCover -> (coverRect.bottom + LIFT_GAP).roundToInt()
+            hasCover && !sideMode -> (coverRect.bottom + LIFT_GAP).roundToInt()
             else -> stripTop - barsHeight
         }
         (stripTop - ceiling).coerceAtLeast(0)
@@ -610,6 +673,7 @@ class VideoCard(
     /** Верх слоя полосы (с запасом для высоких полосок) и его середина — в пикселях кадра. */
     val stripLayerTop: Int get() = stripTop - stripLift
     val stripCenterY: Float get() = stripLayerTop + (stripHeight + stripLift) / 2f
+    val stripCenterX: Float get() = contentLeft + contentWidth / 2f
 
     private val gradientShader: Shader? = if (style.barsColor == BarsColor.GRADIENT) {
         LinearGradient(
@@ -984,6 +1048,183 @@ class VideoCard(
         return first + (second - first) * t
     }
 
+    // ---------- Текст песни (раскладка «слева») ----------
+
+    private val lyricsAreaTop: Int = (if (style.showText) artistTop + artistLayout.height else sideMargin) + LYRICS_GAP
+    private val lyricsAreaBottom: Int = (if (hasStrip) stripLayerTop else height - sideMargin) - LYRICS_GAP
+
+    /** Текст песни — слой во всю колонку справа (с запасом по краям для покачивания); рисуется каждый кадр. */
+    val lyricsLayer: Bitmap? = if (hasLyrics && lyricsAreaBottom - lyricsAreaTop > 40) {
+        Bitmap.createBitmap(contentWidth + 2 * LYRICS_PAD, lyricsAreaBottom - lyricsAreaTop, Bitmap.Config.ARGB_8888)
+    } else {
+        null
+    }
+    private val lyricsCanvas: Canvas? = lyricsLayer?.let { Canvas(it) }
+    val lyricsCenterX: Float get() = contentLeft + contentWidth / 2f
+    val lyricsCenterY: Float get() = (lyricsAreaTop + lyricsAreaBottom) / 2f
+    private var drawnLyricsFrame = -1
+
+    private val lyricsLook = style.lyrics
+    private val lyricsTypeface: Typeface = Typeface.create(
+        lyricsLook.font.family,
+        when {
+            lyricsLook.bold && lyricsLook.italic -> Typeface.BOLD_ITALIC
+            lyricsLook.bold -> Typeface.BOLD
+            lyricsLook.italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        },
+    )
+
+    /** Размер строки: ползунок 0 → ×0,55, середина → ×1, 1 → ×1,45. */
+    private val lyricsSize = (if (vertical) LYRICS_SIZE_VERTICAL else LYRICS_SIZE_WIDE) * (0.55f + 0.9f * lyricsLook.size)
+    private val lyricsAlpha = Color.alpha(lyricsLook.color)
+
+    private fun lyricsPaint(main: Boolean) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = lyricsTypeface
+        textSize = if (main) lyricsSize else lyricsSize * NEIGHBOUR_SIZE
+        color = lyricsLook.color
+        isUnderlineText = lyricsLook.underline
+        // Если у шрифта нет своего курсива/жирного — подделываем.
+        if (lyricsLook.italic && !lyricsTypeface.isItalic) textSkewX = -0.22f
+        if (lyricsLook.bold && !lyricsTypeface.isBold) isFakeBoldText = true
+        if (lyricsLook.shadow) setShadowLayer(textSize * 0.16f, 0f, textSize * 0.05f, 0xB0000000.toInt())
+    }
+    private val lyricsMainPaint = lyricsPaint(main = true)
+    private val lyricsDimPaint = lyricsPaint(main = false)
+
+    /** Строки, разбитые по ширине колонки: ключ — номер строки ×2 (+1 — крупная). */
+    private val lyricsLayouts = HashMap<Int, StaticLayout>()
+
+    private fun lyricText(i: Int): String = lyricLines[i].text.trim().let { if (lyricsLook.caps) it.uppercase() else it }
+
+    private fun lyricLayout(i: Int, main: Boolean): StaticLayout = lyricsLayouts.getOrPut(i * 2 + if (main) 1 else 0) {
+        val text = lyricText(i)
+        StaticLayout.Builder.obtain(text, 0, text.length, if (main) lyricsMainPaint else lyricsDimPaint, contentWidth)
+            .setAlignment(if (lyricsLook.center) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .build()
+    }
+
+    /** Басы для «Подпрыгивает на басах». */
+    private val lyricsBass: FloatArray = if (hasLyrics && lyricsLook.beat) slow(bass) else FloatArray(0)
+
+    /** Номер строки, которая звучит в момент [ms] (−1 — до первой строки). */
+    private fun lyricIndexAt(ms: Long): Int {
+        var lo = 0
+        var hi = lyricLines.size - 1
+        var found = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            if ((lyricLines[mid].timeMs ?: 0L) <= ms) {
+                found = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return found
+    }
+
+    /**
+     * Текущая строка — крупно, по центру колонки, с выбранным появлением; соседние — мельче и бледнее.
+     * Весь текст может плавно покачиваться и подпрыгивать на басах.
+     */
+    fun drawLyrics(timeUs: Long) {
+        val layer = lyricsLayer ?: return
+        val canvas = lyricsCanvas ?: return
+        val frame = frameAt(timeUs)
+        if (frame == drawnLyricsFrame) return
+        drawnLyricsFrame = frame
+        layer.eraseColor(Color.TRANSPARENT)
+        val ms = timeUs / 1000 + lyricsOffsetMs
+        val index = lyricIndexAt(ms)
+        val cx = layer.width / 2f
+        val cy = layer.height / 2f
+        val sec = timeUs / 1_000_000f
+        val twoPi = 2f * PI.toFloat()
+
+        canvas.save()
+        val sway = lyricsLook.sway.coerceIn(0f, 1f)
+        if (sway > 0.01f) {
+            canvas.rotate(sin(sec * twoPi / 4.4f) * MAX_SWAY_DEGREES * sway, cx, cy)
+            canvas.translate(sin(sec * twoPi / 3.1f) * 12f * sway, sin(sec * twoPi / 3.7f + 1f) * 26f * sway)
+        }
+        if (lyricsBass.isNotEmpty()) {
+            val bump = 1f + LYRICS_BEAT * valueAt(lyricsBass, timeUs)
+            canvas.scale(bump, bump, cx, cy)
+        }
+
+        val current = index.takeIf { it >= 0 && lyricLines[it].text.isNotBlank() }
+        val main = current?.let { lyricLayout(it, main = true) }
+        val mainHeight = main?.height?.toFloat() ?: 0f
+        val mainTop = cy - mainHeight / 2f
+        val gap = lyricsSize * 0.55f
+
+        if (lyricsLook.neighbours) {
+            lyricsDimPaint.alpha = (lyricsAlpha * NEIGHBOUR_ALPHA).roundToInt()
+            // Предыдущая — над текущей, следующая — под ней.
+            val previous = (index - 1).takeIf { current != null && it >= 0 && lyricLines[it].text.isNotBlank() }
+            // Соседняя строка, которой не хватает места, не показывается — чтобы не обрезалась.
+            previous?.let { i ->
+                val l = lyricLayout(i, main = false)
+                val top = mainTop - gap - l.height
+                if (top >= 0f) drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+            }
+            val next = (index + 1).takeIf { it < lyricLines.size && lyricLines[it].text.isNotBlank() }
+            next?.let { i ->
+                val l = lyricLayout(i, main = false)
+                val top = if (main != null) mainTop + mainHeight + gap else cy - l.height / 2f
+                if (top + l.height <= layer.height) drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+            }
+        }
+
+        if (current != null && main != null) {
+            val since = (ms - (lyricLines[current].timeMs ?: 0L)).coerceAtLeast(0L).toFloat()
+            val p = (since / APPEAR_MS).coerceIn(0f, 1f)
+            val eased = 1f - (1f - p) * (1f - p) * (1f - p)
+            val text = lyricText(current)
+            var alpha = 1f
+            var dy = 0f
+            var scale = 1f
+            var chars = text.length
+            when (lyricsLook.appear) {
+                LyricsAppear.NONE -> Unit
+                LyricsAppear.FADE -> alpha = eased
+                LyricsAppear.SLIDE -> {
+                    alpha = eased
+                    dy = (1f - eased) * lyricsSize * 1.2f
+                }
+                LyricsAppear.ZOOM -> {
+                    alpha = eased
+                    scale = 0.7f + 0.3f * eased
+                }
+                LyricsAppear.TYPE -> {
+                    val nextMs = lyricLines.getOrNull(current + 1)?.timeMs
+                    val lineMs = nextMs?.let { (it - (lyricLines[current].timeMs ?: 0L)).toFloat() } ?: Float.MAX_VALUE
+                    val typeMs = min(text.length * TYPE_MS_PER_CHAR, lineMs * 0.7f).coerceAtLeast(1f)
+                    chars = (text.length * (since / typeMs)).toInt().coerceIn(0, text.length)
+                }
+            }
+            lyricsMainPaint.alpha = (lyricsAlpha * alpha).roundToInt().coerceIn(0, 255)
+            canvas.save()
+            canvas.scale(scale, scale, cx, cy)
+            drawLyricLines(canvas, main, text, lyricsMainPaint, mainTop + dy, chars)
+            canvas.restore()
+        }
+        canvas.restore()
+    }
+
+    /** Строки [layout] (верх — [top]); показываем только первые [chars] букв — для «По буквам». */
+    private fun drawLyricLines(canvas: Canvas, layout: StaticLayout, text: String, paint: TextPaint, top: Float, chars: Int) {
+        for (k in 0 until layout.lineCount) {
+            val start = layout.getLineStart(k)
+            if (start >= chars) break
+            val end = minOf(layout.getLineEnd(k), chars, text.length)
+            if (end <= start) continue
+            canvas.drawText(text, start, end, LYRICS_PAD + layout.getLineLeft(k), top + layout.getLineBaseline(k), paint)
+        }
+    }
+
     // ---------- Частицы и плёнка (слои в половину размера, растягиваются на кадр) ----------
 
     private val fxWidth = width / 2
@@ -1184,30 +1425,34 @@ class VideoCard(
         canvas.drawBitmap(card, null, fullRect, layerPaint)
         raysLayer?.let {
             drawRays(timeUs)
-            canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
+            canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint)
         }
         val pulse = coverScale(timeUs)
         coverLayer?.let {
             canvas.save()
-            canvas.scale(pulse, pulse, width / 2f, coverCenterY)
-            canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
+            canvas.scale(pulse, pulse, coverCenterX, coverCenterY)
+            canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint)
             canvas.restore()
         }
         vinyl?.let {
             canvas.save()
-            canvas.scale(pulse, pulse, width / 2f, coverCenterY)
-            canvas.rotate(vinylAngle(timeUs), width / 2f, coverCenterY)
-            canvas.drawBitmap(it, (width - it.width) / 2f, coverCenterY - it.height / 2f, layerPaint)
+            canvas.scale(pulse, pulse, coverCenterX, coverCenterY)
+            canvas.rotate(vinylAngle(timeUs), coverCenterX, coverCenterY)
+            canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint)
             canvas.restore()
         }
         ringLayer?.let {
             drawRing(timeUs)
-            canvas.drawBitmap(it, (width - it.width) / 2f, ringCenterY - it.height / 2f, layerPaint)
+            canvas.drawBitmap(it, coverCenterX - it.width / 2f, ringCenterY - it.height / 2f, layerPaint)
         }
         textLayer?.let { canvas.drawBitmap(it, contentLeft.toFloat(), titleTop.toFloat(), layerPaint) }
+        lyricsLayer?.let {
+            drawLyrics(timeUs)
+            canvas.drawBitmap(it, lyricsCenterX - it.width / 2f, lyricsCenterY - it.height / 2f, layerPaint)
+        }
         if (hasStrip) {
             drawStrip(timeUs)
-            canvas.drawBitmap(strip, (width - strip.width) / 2f, stripLayerTop.toFloat(), layerPaint)
+            canvas.drawBitmap(strip, stripCenterX - strip.width / 2f, stripLayerTop.toFloat(), layerPaint)
         }
         grain?.let {
             drawGrain(timeUs)
@@ -1256,7 +1501,7 @@ class VideoCard(
 
     private fun text(value: String, paint: TextPaint, maxLines: Int): StaticLayout =
         StaticLayout.Builder.obtain(value, 0, value.length, paint, contentWidth)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setAlignment(if (alignLeft) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER)
             .setMaxLines(maxLines)
             .setEllipsize(TextUtils.TruncateAt.END)
             .setIncludePad(false)
@@ -1307,6 +1552,26 @@ class VideoCard(
         private const val DEFAULT_ACCENT = 0xFFB388FF.toInt()
 
         private const val SIDE = 80
+
+        /** Раскладка «слева»: блок обложки — доля высоты и ширины кадра, отступы колонки справа. */
+        private const val SIDE_COVER_HEIGHT = 0.85f
+        private const val SIDE_COVER_VERTICAL = 0.8f
+        private const val SIDE_COVER_WIDE = 0.6f
+        private const val SIDE_GAP = 56
+        private const val SIDE_RIGHT = 60
+
+        /** Текст песни. */
+        private const val LYRICS_GAP = 40
+        private const val LYRICS_PAD = 48
+        private const val LYRICS_SIZE_VERTICAL = 64f
+        private const val LYRICS_SIZE_WIDE = 76f
+        private const val NEIGHBOUR_SIZE = 0.62f
+        private const val NEIGHBOUR_ALPHA = 0.42f
+        private const val APPEAR_MS = 450f
+        private const val TYPE_MS_PER_CHAR = 45f
+        private const val MAX_SWAY_DEGREES = 3.5f
+        /** На сильном басе текст больше на 7 %. */
+        private const val LYRICS_BEAT = 0.07f
         private const val MAX_CONTENT = 1000
         private const val MAX_COVER = 720
         private const val MIN_COVER = 240

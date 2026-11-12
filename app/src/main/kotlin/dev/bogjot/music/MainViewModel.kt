@@ -209,9 +209,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         style: dev.bogjot.music.video.VideoStyle,
         cover: android.graphics.Bitmap? = null,
         trim: dev.bogjot.music.video.VideoTrim = dev.bogjot.music.video.VideoTrim(),
+        lyrics: List<dev.bogjot.music.sources.ytm.LyricLine> = emptyList(),
     ) {
         graph.videoStyles.save(style)
-        if (graph.videoExporter.start(source, style, cover, trim)) {
+        if (graph.videoExporter.start(source, style, cover, trim, lyrics)) {
             videoEditor.value = null
         } else {
             say("Подождите: уже делаю другое видео")
@@ -557,6 +558,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             durationMs = state.durationMs.takeIf { it > 0 },
             videoId = YtmAccount.videoIdOf(key),
         )
+        lyricsCache[key] = result
+        return result
+    }
+
+    /** Текст песни для видео (по названию, исполнителю и длительности). null — не нашли. */
+    suspend fun videoLyrics(source: dev.bogjot.music.video.VideoSource): Lyrics? {
+        val key = "video:" + source.playbackUrl
+        if (lyricsCache.containsKey(key)) return lyricsCache[key]
+        val result = runCatching {
+            graph.lyrics.find(
+                title = source.title,
+                artist = source.artist,
+                durationMs = source.durationMs,
+                videoId = YtmAccount.videoIdOf(source.playbackUrl),
+            )
+        }.getOrNull()
         lyricsCache[key] = result
         return result
     }

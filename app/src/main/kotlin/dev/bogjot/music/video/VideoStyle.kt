@@ -124,6 +124,55 @@ enum class CoverShape(val title: String) {
     NONE("Без обложки"),
 }
 
+/** Где обложка: по центру или слева половинкой (справа — текст песни). */
+enum class CoverLayout(val title: String) {
+    CENTER("По центру"),
+    SIDE("Слева, половинка"),
+}
+
+/** Шрифт текста песни (шрифты, которые есть в любом Android). */
+enum class LyricsFont(val title: String, val family: String) {
+    SANS("Обычный", "sans-serif"),
+    LIGHT("Тонкий", "sans-serif-light"),
+    CONDENSED("Узкий", "sans-serif-condensed"),
+    BLACK("Толстый", "sans-serif-black"),
+    SERIF("С засечками", "serif"),
+    MONO("Машинка", "monospace"),
+    CURSIVE("Рукописный", "cursive"),
+    CASUAL("Весёлый", "casual"),
+}
+
+/** Как появляется новая строка текста. */
+enum class LyricsAppear(val title: String) {
+    NONE("Сразу"),
+    FADE("Проявление"),
+    SLIDE("Снизу"),
+    TYPE("По буквам"),
+    ZOOM("Увеличение"),
+}
+
+/** Текст песни справа от обложки (раскладка [CoverLayout.SIDE]). */
+data class LyricsSettings(
+    val font: LyricsFont = LyricsFont.SANS,
+    val bold: Boolean = true,
+    val italic: Boolean = false,
+    val caps: Boolean = false,
+    val underline: Boolean = false,
+    val shadow: Boolean = true,
+    /** По центру колонки (иначе — по левому краю). */
+    val center: Boolean = false,
+    /** Размер: 0 — мелко, 0,5 — обычный, 1 — крупно. */
+    val size: Float = 0.5f,
+    val color: Int = 0xFFFFFFFF.toInt(),
+    val appear: LyricsAppear = LyricsAppear.FADE,
+    /** Покачивание: 0 — стоит, 1 — сильно качается. */
+    val sway: Float = 0.3f,
+    /** Текст подпрыгивает на басах. */
+    val beat: Boolean = false,
+    /** Показывать соседние строки (предыдущую и следующую) бледнее. */
+    val neighbours: Boolean = true,
+)
+
 /** Дополнительные эффекты (можно несколько). Всё плавное — без вспышек и тряски. */
 enum class VideoEffect(val title: String) {
     BLACK_WHITE("Ч/Б фон"),
@@ -210,6 +259,11 @@ data class VideoStyle(
     val raysColor: Int = 0xFFFFFFFF.toInt(),
     /** Скорость вращения пластинки: 0 — еле крутится, 0,5 — обычная, 1 — быстро. */
     val vinylSpeed: Float = 0.5f,
+    /** Толщина пластинки вокруг обложки: 0 — узкий ободок, 0,5 — обычно, 1 — обложка маленькая, пластинка широкая. */
+    val vinylThickness: Float = 0.5f,
+    /** Где обложка: по центру или слева половинкой с текстом песни справа. */
+    val layout: CoverLayout = CoverLayout.CENTER,
+    val lyrics: LyricsSettings = LyricsSettings(),
     /** «Танец» обложки: подо что она прыгает и как сильно (0..1). Пусто — стоит на месте. */
     val pulses: Map<PulseSource, Float> = emptyMap(),
     /** Энергичность танца: 0 — еле заметно, 0,5 — обычно, 1 — очень сильно. */
@@ -236,6 +290,9 @@ data class VideoStyle(
     /** Лучи на самом деле рисуются (только у круглой обложки). */
     val showRays: Boolean get() = rays && roundCover
 
+    /** Обложка на самом деле слева половинкой (без обложки — всё по центру). */
+    val sideLayout: Boolean get() = layout == CoverLayout.SIDE && cover != CoverShape.NONE
+
     /** Обложка на самом деле прыгает под музыку. */
     val pulsing: Boolean get() = cover != CoverShape.NONE && pulses.values.any { it > 0.01f }
 
@@ -260,6 +317,7 @@ class VideoStyleStore(private val context: Context) {
         val d = VideoStyle()
         val dp = d.particles
         val dg = d.gains
+        val dl = d.lyrics
         // В прошлых версиях были фоны «Размытая обложка» (BLURRED) и «Обложка» без размытия,
         // а звёзды были эффектом.
         val storedBackground = prefs.getString("background", null)
@@ -291,6 +349,23 @@ class VideoStyleStore(private val context: Context) {
             raysHeight = prefs.float("rays_height", d.raysHeight),
             raysColor = prefs.getInt("rays_color", d.raysColor),
             vinylSpeed = prefs.float("vinyl_speed", d.vinylSpeed),
+            vinylThickness = prefs.float("vinyl_thickness", d.vinylThickness),
+            layout = enumOr(prefs.getString("layout", null), d.layout),
+            lyrics = LyricsSettings(
+                font = enumOr(prefs.getString("lyrics_font", null), dl.font),
+                bold = prefs.getBoolean("lyrics_bold", dl.bold),
+                italic = prefs.getBoolean("lyrics_italic", dl.italic),
+                caps = prefs.getBoolean("lyrics_caps", dl.caps),
+                underline = prefs.getBoolean("lyrics_underline", dl.underline),
+                shadow = prefs.getBoolean("lyrics_shadow", dl.shadow),
+                center = prefs.getBoolean("lyrics_center", dl.center),
+                size = prefs.float("lyrics_size", dl.size),
+                color = prefs.getInt("lyrics_color", dl.color),
+                appear = enumOr(prefs.getString("lyrics_appear", null), dl.appear),
+                sway = prefs.float("lyrics_sway", dl.sway),
+                beat = prefs.getBoolean("lyrics_beat", dl.beat),
+                neighbours = prefs.getBoolean("lyrics_neighbours", dl.neighbours),
+            ),
             pulses = if (prefs.contains("pulses")) {
                 PulseSource.parse(prefs.getString("pulses", null))
             } else {
@@ -356,6 +431,21 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("rays_height", style.raysHeight)
             .putInt("rays_color", style.raysColor)
             .putFloat("vinyl_speed", style.vinylSpeed)
+            .putFloat("vinyl_thickness", style.vinylThickness)
+            .putString("layout", style.layout.name)
+            .putString("lyrics_font", style.lyrics.font.name)
+            .putBoolean("lyrics_bold", style.lyrics.bold)
+            .putBoolean("lyrics_italic", style.lyrics.italic)
+            .putBoolean("lyrics_caps", style.lyrics.caps)
+            .putBoolean("lyrics_underline", style.lyrics.underline)
+            .putBoolean("lyrics_shadow", style.lyrics.shadow)
+            .putBoolean("lyrics_center", style.lyrics.center)
+            .putFloat("lyrics_size", style.lyrics.size)
+            .putInt("lyrics_color", style.lyrics.color)
+            .putString("lyrics_appear", style.lyrics.appear.name)
+            .putFloat("lyrics_sway", style.lyrics.sway)
+            .putBoolean("lyrics_beat", style.lyrics.beat)
+            .putBoolean("lyrics_neighbours", style.lyrics.neighbours)
             .putString("pulses", PulseSource.format(style.pulses))
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)
