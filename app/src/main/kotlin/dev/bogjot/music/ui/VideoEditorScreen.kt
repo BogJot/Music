@@ -400,6 +400,20 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                     description = p.hint,
                                 ) { style = style.copy(pulses = style.pulses + (p to it)) }
                             }
+                            if (style.pulses.isNotEmpty()) {
+                                SliderRow(
+                                    "Энергичность",
+                                    style.pulseEnergy,
+                                    percent(style.pulseEnergy),
+                                    description = "Насколько сильно обложка прыгает. Влево — еле заметно, вправо — очень мощно",
+                                ) { style = style.copy(pulseEnergy = it) }
+                                SliderRow(
+                                    "Плавность",
+                                    style.pulseSmooth,
+                                    percent(style.pulseSmooth),
+                                    description = "Влево — резкие короткие удары с отскоком, вправо — мягко, как дыхание, без дёрганья",
+                                ) { style = style.copy(pulseSmooth = it) }
+                            }
                         }
                         if (style.cover == CoverShape.VINYL) {
                             SliderRow(
@@ -423,6 +437,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 raysColor = defaults.raysColor,
                                 vinylSpeed = defaults.vinylSpeed,
                                 pulses = defaults.pulses,
+                                pulseEnergy = defaults.pulseEnergy,
+                                pulseSmooth = defaults.pulseSmooth,
                                 showText = defaults.showText,
                                 showTime = defaults.showTime,
                                 effects = style.effects.resetTo(defaults.effects, VideoEffect.GLOW),

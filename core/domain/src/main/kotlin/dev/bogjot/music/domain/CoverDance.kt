@@ -26,7 +26,8 @@ object CoverDance {
      *
      * [levels] — громкость частотных полос в дБ по кадрам ([Spectrum.bands]), [bandHz] — частоты
      * полос, [fps] — кадров в секунду. [loop] — данные повторяются по кругу (превью): конец плавно
-     * переходит в начало.
+     * переходит в начало. [smooth] 0..1: 0 — резкие короткие прыжки с отскоком, 1 — мягкое
+     * «дыхание»: медленный спад и пружинка без отскока.
      */
     fun track(
         levels: List<FloatArray>,
@@ -35,12 +36,20 @@ object CoverDance {
         toHz: Float,
         fps: Int,
         loop: Boolean = false,
+        smooth: Float = 0f,
     ): FloatArray {
         val n = levels.size
         if (n == 0 || bandHz.isEmpty() || fps <= 0) return FloatArray(n)
         val picked = bandsIn(bandHz, fromHz, toHz).filter { b -> levels.all { it.size > b } }
         if (picked.isEmpty()) return FloatArray(n)
-        return spring(envelope(hits(onsets(levels, picked, fps, loop), fps, loop), fps, loop), fps, loop)
+        val k = smooth.coerceIn(0f, 1f)
+        val decayMs = DECAY_MS + (SMOOTH_DECAY_MS - DECAY_MS) * k
+        val springHz = SPRING_HZ + (SMOOTH_SPRING_HZ - SPRING_HZ) * k
+        val damping = DAMPING + (SMOOTH_DAMPING - DAMPING) * k
+        return spring(
+            envelope(hits(onsets(levels, picked, fps, loop), fps, loop), fps, loop, decayMs),
+            fps, loop, springHz, damping,
+        )
     }
 
     /** Полосы, которые попадают в [fromHz]..[toHz]; если ни одна — ближайшая к середине. */
@@ -118,9 +127,9 @@ object CoverDance {
     }
 
     /** Мгновенный подъём на ударе и быстрое затухание (~0,11 с). */
-    private fun envelope(hits: FloatArray, fps: Int, loop: Boolean): FloatArray {
+    private fun envelope(hits: FloatArray, fps: Int, loop: Boolean, decayMs: Float): FloatArray {
         val n = hits.size
-        val decay = exp(-1000f / fps / DECAY_MS)
+        val decay = exp(-1000f / fps / decayMs)
         val result = FloatArray(n)
         var e = 0f
         repeat(if (loop) 2 else 1) {
@@ -136,11 +145,11 @@ object CoverDance {
      * Пружинка: обложка догоняет удар почти сразу, немного перелетает и отскакивает обратно —
      * так движение выглядит живым, а не дёрганым.
      */
-    private fun spring(target: FloatArray, fps: Int, loop: Boolean): FloatArray {
+    private fun spring(target: FloatArray, fps: Int, loop: Boolean, springHz: Float, damping: Float): FloatArray {
         val n = target.size
         val steps = max(1, ceil(SUBSTEP_HZ / fps).toInt())
         val dt = 1f / fps / steps
-        val omega = 2f * PI.toFloat() * SPRING_HZ
+        val omega = 2f * PI.toFloat() * springHz
         val result = FloatArray(n)
         var y = 0f
         var v = 0f
@@ -148,7 +157,7 @@ object CoverDance {
             for (f in 0 until n) {
                 val goal = target[f]
                 repeat(steps) {
-                    val a = omega * omega * (goal - y) - 2f * DAMPING * omega * v
+                    val a = omega * omega * (goal - y) - 2f * damping * omega * v
                     v += a * dt
                     y += v * dt
                 }
@@ -179,5 +188,9 @@ object CoverDance {
     private const val SPRING_HZ = 8f
     /** Меньше 1 — с отскоком: на ударе обложка чуть «перелетает» (на ~5 %) и сразу возвращается. */
     private const val DAMPING = 0.32f
+    /** При самой большой плавности: спад ~0,45 с, медленная пружинка без отскока. */
+    private const val SMOOTH_DECAY_MS = 450f
+    private const val SMOOTH_SPRING_HZ = 2.5f
+    private const val SMOOTH_DAMPING = 1f
     private const val SUBSTEP_HZ = 240f
 }

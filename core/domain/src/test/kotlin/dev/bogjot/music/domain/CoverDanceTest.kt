@@ -96,6 +96,18 @@ class CoverDanceTest {
     }
 
     @Test
+    fun smoothIsSlowerAndWithoutBounce() {
+        val s = analyze(song())
+        val sharp = CoverDance.track(s.bands, s.bandHz, 0f, 150f, fps)
+        val soft = CoverDance.track(s.bands, s.bandHz, 0f, 150f, fps, smooth = 1f)
+        fun jerk(c: FloatArray) = (1 until c.size).sumOf { abs(c[it] - c[it - 1]).toDouble() }
+        assertTrue("плавно ${jerk(soft)} < резко ${jerk(sharp)}", jerk(soft) < jerk(sharp) * 0.7)
+        val tail = soft.copyOfRange(fps, soft.size)
+        assertTrue("без отскока ${tail.min()}", tail.all { it > -0.05f })
+        assertTrue("но прыгает ${tail.max()}", tail.max() > 0.3f)
+    }
+
+    @Test
     fun steadyHumDoesNotShake() {
         // Ровный бас без ударов: обложка стоит.
         val hum = FloatArray(rate * 4) { i -> (0.6 * sin(2 * PI * 60 * i / rate)).toFloat() }

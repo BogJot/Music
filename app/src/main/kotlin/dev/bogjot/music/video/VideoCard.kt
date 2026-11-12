@@ -448,7 +448,7 @@ class VideoCard(
     private val dances: List<Pair<Float, FloatArray>> = if (pulsing) {
         PulseSource.entries.mapNotNull { source ->
             val strength = style.pulses[source]?.takeIf { it > 0.01f } ?: return@mapNotNull null
-            strength to CoverDance.track(bands, bandHz, source.fromHz, source.toHz, fps, loop)
+            strength to CoverDance.track(bands, bandHz, source.fromHz, source.toHz, fps, loop, style.pulseSmooth)
         }
     } else {
         emptyList()
@@ -458,7 +458,9 @@ class VideoCard(
     fun coverScale(timeUs: Long): Float {
         if (dances.isEmpty()) return 1f
         var extra = 0f
-        for ((strength, curve) in dances) extra += strength * MAX_PULSE * curveAt(curve, timeUs)
+        // Энергичность: 0 → ×0,25, середина → ×1 (как раньше), 1 → ×1,75.
+        val energy = 0.25f + 1.5f * style.pulseEnergy
+        for ((strength, curve) in dances) extra += strength * energy * MAX_PULSE * curveAt(curve, timeUs)
         return (1f + extra).coerceIn(MIN_COVER_SCALE, MAX_COVER_SCALE)
     }
 

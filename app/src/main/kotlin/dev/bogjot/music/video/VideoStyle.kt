@@ -212,6 +212,10 @@ data class VideoStyle(
     val vinylSpeed: Float = 0.5f,
     /** «Танец» обложки: подо что она прыгает и как сильно (0..1). Пусто — стоит на месте. */
     val pulses: Map<PulseSource, Float> = emptyMap(),
+    /** Энергичность танца: 0 — еле заметно, 0,5 — обычно, 1 — очень сильно. */
+    val pulseEnergy: Float = 0.5f,
+    /** Плавность танца: 0 — резкие удары с отскоком, 1 — мягкое «дыхание». */
+    val pulseSmooth: Float = 0.5f,
     val effects: Set<VideoEffect> = setOf(VideoEffect.VIGNETTE),
     val particles: ParticleSettings = ParticleSettings(),
     /** Сила полосок по частотам: бас, низкие, голос, высокие. */
@@ -281,6 +285,8 @@ class VideoStyleStore(private val context: Context) {
             fadeOut = prefs.float("fade_out", d.fadeOut),
             barsStrength = prefs.float("bars_strength", d.barsStrength),
             barsSpeed = prefs.float("bars_speed", d.barsSpeed),
+            pulseEnergy = prefs.float("pulse_energy", d.pulseEnergy),
+            pulseSmooth = prefs.float("pulse_smooth", d.pulseSmooth),
             rays = prefs.getBoolean("rays", d.rays),
             raysHeight = prefs.float("rays_height", d.raysHeight),
             raysColor = prefs.getInt("rays_color", d.raysColor),
@@ -344,6 +350,8 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("fade_out", style.fadeOut)
             .putFloat("bars_strength", style.barsStrength)
             .putFloat("bars_speed", style.barsSpeed)
+            .putFloat("pulse_energy", style.pulseEnergy)
+            .putFloat("pulse_smooth", style.pulseSmooth)
             .putBoolean("rays", style.rays)
             .putFloat("rays_height", style.raysHeight)
             .putInt("rays_color", style.raysColor)
