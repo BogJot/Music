@@ -261,6 +261,8 @@ data class VideoStyle(
     val vinylSpeed: Float = 0.5f,
     /** Толщина пластинки вокруг обложки: 0 — узкий ободок, 0,5 — обычно, 1 — обложка маленькая, пластинка широкая. */
     val vinylThickness: Float = 0.5f,
+    /** Размер обложки: 0 — вдвое меньше обычного, 0,5 — обычный, 1 — в полтора раза больше (сколько влезет). */
+    val coverSize: Float = 0.5f,
     /** Где обложка: по центру или слева половинкой с текстом песни справа. */
     val layout: CoverLayout = CoverLayout.CENTER,
     val lyrics: LyricsSettings = LyricsSettings(),
@@ -351,6 +353,7 @@ class VideoStyleStore(private val context: Context) {
             vinylSpeed = prefs.float("vinyl_speed", d.vinylSpeed),
             vinylThickness = prefs.float("vinyl_thickness", d.vinylThickness),
             layout = enumOr(prefs.getString("layout", null), d.layout),
+            coverSize = prefs.float("cover_size", d.coverSize),
             lyrics = LyricsSettings(
                 font = enumOr(prefs.getString("lyrics_font", null), dl.font),
                 bold = prefs.getBoolean("lyrics_bold", dl.bold),
@@ -433,6 +436,7 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("vinyl_speed", style.vinylSpeed)
             .putFloat("vinyl_thickness", style.vinylThickness)
             .putString("layout", style.layout.name)
+            .putFloat("cover_size", style.coverSize)
             .putString("lyrics_font", style.lyrics.font.name)
             .putBoolean("lyrics_bold", style.lyrics.bold)
             .putBoolean("lyrics_italic", style.lyrics.italic)

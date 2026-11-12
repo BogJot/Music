@@ -94,6 +94,9 @@ class VideoCard(
     /** Полоски кольцом вокруг круглой обложки (вместо полосы внизу). */
     private val ringMode = style.ringBars
 
+    /** Ползунок «Размер обложки»: 0 → ×0,5, середина → как раньше, 1 → ×1,5. */
+    private val coverFactor = 0.5f + style.coverSize.coerceIn(0f, 1f)
+
     /** Обложка слева половинкой (её середина — на левом краю кадра), справа — подписи, текст песни и полоса. */
     private val sideMode = style.sideLayout
 
@@ -106,7 +109,10 @@ class VideoCard(
 
     /** Сторона блока обложки (вместе с кольцом) в раскладке «слева». */
     private val sideBlock: Int = if (sideMode) {
-        min(height * SIDE_COVER_HEIGHT, width * if (vertical) SIDE_COVER_VERTICAL else SIDE_COVER_WIDE).roundToInt()
+        val normal = min(height * SIDE_COVER_HEIGHT, width * if (vertical) SIDE_COVER_VERTICAL else SIDE_COVER_WIDE)
+        // Видимая половинка не шире 60 % кадра — справа остаётся место для текста.
+        val biggest = min(height * 0.98f, 2f * (width * 0.6f - SIDE_GAP))
+        (normal * coverFactor).coerceIn(MIN_COVER.toFloat(), biggest).roundToInt()
     } else {
         0
     }
@@ -164,7 +170,10 @@ class VideoCard(
         if (style.showText) other += textHeight + GAP_COVER
         if (hasStrip) other += stripHeight + if (style.showText) GAP_TEXT else GAP_COVER
         val biggest = if (ringMode) min(MAX_RING_BLOCK, contentWidth) else min(MAX_COVER, contentWidth)
-        (height - 2 * margin - other).coerceIn(MIN_COVER, biggest)
+        val normal = (height - 2 * margin - other).coerceIn(MIN_COVER, biggest)
+        // Больше обычного — пока хватает места по ширине и по высоте (с отступом 40 сверху и снизу).
+        val room = min(if (ringMode) width else contentWidth, height - 2 * MIN_MARGIN - other)
+        (normal * coverFactor).roundToInt().coerceIn(min(MIN_COVER / 2, room), max(normal, room))
     }
 
     /** Размер самой обложки (или пластинки). */
@@ -1161,20 +1170,44 @@ class VideoCard(
         val gap = lyricsSize * 0.55f
 
         if (lyricsLook.neighbours) {
-            lyricsDimPaint.alpha = (lyricsAlpha * NEIGHBOUR_ALPHA).roundToInt()
-            // Предыдущая — над текущей, следующая — под ней.
-            val previous = (index - 1).takeIf { current != null && it >= 0 && lyricLines[it].text.isNotBlank() }
-            // Соседняя строка, которой не хватает места, не показывается — чтобы не обрезалась.
-            previous?.let { i ->
-                val l = lyricLayout(i, main = false)
-                val top = mainTop - gap - l.height
-                if (top >= 0f) drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+            // Соседние строки заполняют колонку: вверх — уже спетые, вниз — следующие; чем дальше, тем
+            // бледнее. Строка, которой не хватает места, не показывается — чтобы не обрезалась.
+            val dimGap = lyricsSize * NEIGHBOUR_GAP
+            // Пауза (пустая строка): спетые строки — над серединой, следующие — под ней.
+            val pause = current == null && index >= 0
+            if (current != null || pause) {
+                var bottom = if (current != null) mainTop - gap else cy - dimGap / 2f
+                var k = 0
+                var i = index - 1
+                while (i >= 0) {
+                    if (lyricLines[i].text.isNotBlank()) {
+                        val l = lyricLayout(i, main = false)
+                        val top = bottom - l.height
+                        if (top < 0f) break
+                        lyricsDimPaint.alpha = neighbourAlpha(k++)
+                        drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+                        bottom = top - dimGap
+                    }
+                    i--
+                }
             }
-            val next = (index + 1).takeIf { it < lyricLines.size && lyricLines[it].text.isNotBlank() }
-            next?.let { i ->
-                val l = lyricLayout(i, main = false)
-                val top = if (main != null) mainTop + mainHeight + gap else cy - l.height / 2f
-                if (top + l.height <= layer.height) drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+            var y: Float? = when {
+                main != null -> mainTop + mainHeight + gap
+                pause -> cy + dimGap / 2f
+                else -> null
+            }
+            var k = 0
+            var i = index + 1
+            while (i < lyricLines.size) {
+                if (lyricLines[i].text.isNotBlank()) {
+                    val l = lyricLayout(i, main = false)
+                    val top = y ?: (cy - l.height / 2f)
+                    if (top + l.height > layer.height) break
+                    lyricsDimPaint.alpha = neighbourAlpha(k++)
+                    drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+                    y = top + l.height + dimGap
+                }
+                i++
             }
         }
 
@@ -1213,6 +1246,10 @@ class VideoCard(
         }
         canvas.restore()
     }
+
+    /** Прозрачность [k]-й соседней строки (0 — ближайшая). */
+    private fun neighbourAlpha(k: Int): Int =
+        (lyricsAlpha * NEIGHBOUR_ALPHA * Math.pow(NEIGHBOUR_FADE.toDouble(), k.toDouble()).toFloat()).roundToInt().coerceIn(0, 255)
 
     /** Строки [layout] (верх — [top]); показываем только первые [chars] букв — для «По буквам». */
     private fun drawLyricLines(canvas: Canvas, layout: StaticLayout, text: String, paint: TextPaint, top: Float, chars: Int) {
@@ -1566,7 +1603,11 @@ class VideoCard(
         private const val LYRICS_SIZE_VERTICAL = 64f
         private const val LYRICS_SIZE_WIDE = 76f
         private const val NEIGHBOUR_SIZE = 0.62f
-        private const val NEIGHBOUR_ALPHA = 0.42f
+        private const val NEIGHBOUR_ALPHA = 0.5f
+        /** Каждая следующая соседняя строка бледнее предыдущей во столько раз. */
+        private const val NEIGHBOUR_FADE = 0.72f
+        /** Промежуток между соседними строками — доля размера текста. */
+        private const val NEIGHBOUR_GAP = 0.3f
         private const val APPEAR_MS = 450f
         private const val TYPE_MS_PER_CHAR = 45f
         private const val MAX_SWAY_DEGREES = 3.5f
@@ -1575,6 +1616,7 @@ class VideoCard(
         private const val MAX_CONTENT = 1000
         private const val MAX_COVER = 720
         private const val MIN_COVER = 240
+        private const val MIN_MARGIN = 40
         private const val GAP_COVER = 64
         private const val GAP_TITLE = 16
         private const val GAP_TEXT = 72

@@ -372,6 +372,13 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                     Pill(l.title, selected = style.layout == l) { style = style.copy(layout = l) }
                                 }
                             }
+                            SliderRow(
+                                "Размер обложки",
+                                style.coverSize,
+                                percent(0.5f + style.coverSize),
+                                description = "Влево — меньше, вправо — больше (насколько хватает места). Середина — как раньше. " +
+                                    "Когда обложка слева, меньшая обложка оставляет тексту больше места",
+                            ) { style = style.copy(coverSize = snapMiddle(it)) }
                         }
                         Section(
                             "Картинка",
@@ -469,6 +476,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 vinylSpeed = defaults.vinylSpeed,
                                 vinylThickness = defaults.vinylThickness,
                                 layout = defaults.layout,
+                                coverSize = defaults.coverSize,
                                 pulses = defaults.pulses,
                                 pulseEnergy = defaults.pulseEnergy,
                                 pulseSmooth = defaults.pulseSmooth,
@@ -967,6 +975,7 @@ private data class CardKey(
     val layout: CoverLayout = CoverLayout.CENTER,
     val textCenter: Boolean = false,
     val lyrics: Boolean = false,
+    val coverSize: Float = 0.5f,
 )
 
 private fun buildScene(
@@ -1006,7 +1015,7 @@ private fun buildScene(
     val cardKey = CardKey(
         style.format, style.cover, style.has(VideoEffect.VIGNETTE), style.has(VideoEffect.GLOW),
         style.showText, style.showTime, style.bars == BarsStyle.LINE, style.ringBars, artwork,
-        style.pulsing, style.layout, style.lyrics.center, card.hasLyrics,
+        style.pulsing, style.layout, style.lyrics.center, card.hasLyrics, style.coverSize,
     )
     val cardLayer = if (previous != null && previous.cardKey == cardKey) {
         previous.cardLayer
