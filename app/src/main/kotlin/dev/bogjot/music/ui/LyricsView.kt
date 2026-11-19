@@ -55,7 +55,7 @@ private fun Lines(lyrics: Lyrics, state: PlayerUiState, main: MainViewModel) {
     val listState = rememberLazyListState()
     // Строку подсвечиваем чуть заранее: позиция обновляется раз в полсекунды.
     val current = if (lyrics.synced) {
-        lyrics.lines.indexOfLast { (it.timeMs ?: Long.MAX_VALUE) <= state.positionMs + 300 }
+        lyrics.lines.indexOfLast { (it.timeMs ?: Long.MAX_VALUE) <= state.songPositionMs + 300 }
     } else {
         -1
     }
@@ -80,7 +80,7 @@ private fun Lines(lyrics: Lyrics, state: PlayerUiState, main: MainViewModel) {
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = line.timeMs != null) { line.timeMs?.let { main.player.seekTo(it) } }
+                    .clickable(enabled = line.timeMs != null) { line.timeMs?.let { main.player.seekTo((it - state.clipStartMs).coerceAtLeast(0)) } }
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }

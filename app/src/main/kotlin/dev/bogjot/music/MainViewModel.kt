@@ -176,7 +176,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportVideo(track: Track) {
         val url = track.playbackUrl ?: return say("Эта песня ещё не найдена на YouTube")
         exportVideo(
-            dev.bogjot.music.video.VideoSource(track.title, track.artist, track.artworkUrl, url, track.durationMs),
+            dev.bogjot.music.video.VideoSource(
+                track.title, track.artist, track.artworkUrl, url, track.durationMs,
+                trimStartMs = track.trimStartMs, trimEndMs = track.trimEndMs,
+            ),
         )
     }
 
@@ -184,16 +187,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportCurrentVideo() {
         val s = player.state.value
         val url = s.mediaId ?: return say("Сейчас ничего не играет")
-        exportVideo(
-            dev.bogjot.music.video.VideoSource(
-                title = s.title.orEmpty(),
-                artist = s.artist.orEmpty(),
-                artworkUrl = s.artworkUri,
-                playbackUrl = url,
-                durationMs = s.durationMs.takeIf { it > 0 },
-            ),
-        )
+        val id = s.trackId
+        if (id != null) {
+            viewModelScope.launch {
+                val track = library.getTrack(id)?.takeIf { it.playbackUrl == url }
+                if (track != null) exportVideo(track) else exportVideo(currentSource(s, url))
+            }
+            return
+        }
+        exportVideo(currentSource(s, url))
     }
+
+    private fun currentSource(s: dev.bogjot.music.player.PlayerUiState, url: String) =
+        dev.bogjot.music.video.VideoSource(
+            title = s.title.orEmpty(),
+            artist = s.artist.orEmpty(),
+            artworkUrl = s.artworkUri,
+            playbackUrl = url,
+            durationMs = s.songDurationMs.takeIf { it > 0 },
+        )
 
     /** Последние выбранные настройки видео. */
     fun videoStyle(): dev.bogjot.music.video.VideoStyle = graph.videoStyles.load()

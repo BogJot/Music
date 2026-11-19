@@ -37,7 +37,15 @@ data class PlayerUiState(
     val queue: List<QueueEntry> = emptyList(),
     val currentIndex: Int = -1,
     val lastError: String? = null,
+    /** Песня обрезана: откуда она начинается (позиция [positionMs] считается от этого места). */
+    val clipStartMs: Long = 0,
+    /** Длина всей песни, без обрезки (0 — неизвестна). */
+    val songDurationMs: Long = 0,
+    /** id трека в библиотеке, если он оттуда. */
+    val trackId: Long? = null,
 ) {
+    /** Позиция в песне целиком (для текста песни). */
+    val songPositionMs: Long get() = positionMs + clipStartMs
     val hasMedia: Boolean get() = queue.isNotEmpty()
 }
 
@@ -143,6 +151,10 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
             queue = queueCache,
             currentIndex = c.currentMediaItemIndex,
             lastError = c.sessionExtras.getString(PlaybackContract.EXTRA_LAST_ERROR),
+            clipStartMs = c.currentMediaItem?.clippingConfiguration?.startPositionMs ?: 0L,
+            songDurationMs = meta.durationMs?.takeIf { it > 0 }
+                ?: (c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0),
+            trackId = PlaybackContract.trackIdOf(c.currentMediaItem),
         )
     }
 

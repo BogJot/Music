@@ -60,6 +60,9 @@ data class VideoSource(
     val artworkUrl: String?,
     val playbackUrl: String,
     val durationMs: Long?,
+    /** Песня обрезана для прослушивания — видео по умолчанию из этого же куска. */
+    val trimStartMs: Long? = null,
+    val trimEndMs: Long? = null,
 )
 
 /**

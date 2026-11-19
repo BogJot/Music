@@ -143,9 +143,33 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     var customBackground by remember { mutableStateOf<Bitmap?>(null) }
     var backgroundVersion by remember { mutableIntStateOf(0) }
     var tab by remember { mutableStateOf(EditorTab.BACKGROUND) }
-    /** Отрезок песни для видео — доли длительности (0..1). */
-    var trim by remember { mutableStateOf(0f..1f) }
+    /** Последним двигали правый кружок отрезка. */
+    var movedEnd by remember { mutableStateOf(false) }
     val songMs = source.durationMs ?: 0L
+    /** Отрезок песни для видео — доли длительности (0..1). Если песня обрезана — тот же кусок. */
+    var trim by remember {
+        mutableStateOf(
+            if (songMs > 0 && (source.trimStartMs != null || source.trimEndMs != null)) {
+                val a = ((source.trimStartMs ?: 0L).toFloat() / songMs).coerceIn(0f, 1f)
+                val b = ((source.trimEndMs ?: songMs).toFloat() / songMs).coerceIn(a, 1f)
+                a..b
+            } else {
+                0f..1f
+            },
+        )
+    }
+    val trimFromMs = if (songMs > 0) (trim.start * songMs).toLong() else 0L
+    val trimToMs = if (songMs > 0) (trim.endInclusive * songMs).toLong() else 0L
+    /** Звук отрезка: слушать «от и до» прямо в редакторе. */
+    val preview = rememberSegmentPreview()
+
+    fun listen(fromEnd: Boolean = false) {
+        if (songMs <= 0) return
+        preview.play(
+            source.playbackUrl, trimFromMs, trimToMs,
+            if (fromEnd) trimToMs - trimFromMs - END_PREVIEW_MS else 0L,
+        )
+    }
     var confirmReset by remember { mutableStateOf(false) }
     var drawingOpen by remember { mutableStateOf(false) }
     var scene by remember { mutableStateOf<PreviewScene?>(null) }
@@ -240,11 +264,38 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
             LivePreview(
                 scene = scene,
                 durationMs = source.durationMs ?: DEFAULT_DURATION_MS,
+                songTimeMs = { preview.positionInClipMs()?.let { trimFromMs + it } },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp)
+                    .height(280.dp)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
+
+            if (songMs > 0) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (preview.playing) {
+                        Pill("⏸ Пауза", selected = true) { preview.pause() }
+                    } else {
+                        Pill("▶ Послушать отрезок") { listen() }
+                    }
+                    if (preview.loading) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        preview.error ?: "${VideoCard.formatTime(trimFromMs)} – ${VideoCard.formatTime(trimToMs)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
 
             Row(
                 Modifier
@@ -698,9 +749,13 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
 
                     EditorTab.TRIM -> {
                         if (songMs > 0) {
-                            val from = (trim.start * songMs).toLong()
-                            val to = (trim.endInclusive * songMs).toLong()
-                            Group("Откуда и докуда", hint = "Двигайте два кружка: левый — начало видео, правый — конец.")
+                            val from = trimFromMs
+                            val to = trimToMs
+                            Group(
+                                "Откуда и докуда",
+                                hint = "Двигайте два кружка: левый — начало видео, правый — конец. " +
+                                    "«▶ Послушать отрезок» играет музыку от начала до конца отрезка по кругу.",
+                            )
                             Row(Modifier.padding(horizontal = 16.dp)) {
                                 Text("Начало ${VideoCard.formatTime(from)}", color = Color.White, modifier = Modifier.weight(1f))
                                 Text("Длина ${VideoCard.formatTime(to - from)}", color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
@@ -711,8 +766,13 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 onValueChange = { r ->
                                     // Не короче 5 секунд.
                                     val min = (5000f / songMs).coerceAtMost(1f)
-                                    trim = if (r.endInclusive - r.start >= min) r else trim
+                                    if (r.endInclusive - r.start >= min) {
+                                        movedEnd = r.endInclusive != trim.endInclusive
+                                        trim = r
+                                    }
                                 },
+                                // Отпустили кружок — слушаем с того места, которое двигали.
+                                onValueChangeFinished = { if (preview.playing) listen(fromEnd = movedEnd) },
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = Color.White,
@@ -720,6 +780,23 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 ),
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
+                            Column(Modifier.padding(horizontal = 16.dp)) {
+                                val min = 5000f / songMs
+                                TimeAdjustRow("Начало", from) { delta ->
+                                    val a = ((from + delta).toFloat() / songMs).coerceIn(0f, trim.endInclusive - min)
+                                    trim = a..trim.endInclusive
+                                    if (preview.playing) listen()
+                                }
+                                TimeAdjustRow("Конец", to) { delta ->
+                                    val b = ((to + delta).toFloat() / songMs).coerceIn(trim.start + min, 1f)
+                                    trim = trim.start..b
+                                    if (preview.playing) listen(fromEnd = true)
+                                }
+                                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Pill("▶ С начала отрезка") { listen() }
+                                    Pill("▶ Конец отрезка") { listen(fromEnd = true) }
+                                }
+                            }
                         } else {
                             Group("Откуда и докуда", hint = "Длина песни неизвестна — видео будет из всей песни.")
                         }
@@ -754,6 +831,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                     } else {
                         VideoTrim()
                     }
+                    preview.pause()
                     main.startVideo(source, style, customCover, clip, lyricLines)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
@@ -1041,7 +1119,7 @@ private fun buildScene(
  * поэтому полоски примерные.
  */
 @Composable
-private fun LivePreview(scene: PreviewScene?, durationMs: Long, modifier: Modifier) {
+private fun LivePreview(scene: PreviewScene?, durationMs: Long, songTimeMs: () -> Long?, modifier: Modifier) {
     var clockNs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
@@ -1060,7 +1138,8 @@ private fun LivePreview(scene: PreviewScene?, durationMs: Long, modifier: Modifi
             Canvas(canvasModifier.clip(RoundedCornerShape(10.dp))) {
                 val durationUs = max(durationMs, 10_000L) * 1000
                 val startUs = durationUs * 3 / 10
-                val timeUs = startUs + (clockNs / 1000) % (durationUs - startUs)
+                // Играет отрезок — картинка идёт вместе со звуком (текст песни совпадает).
+                val timeUs = songTimeMs()?.times(1000) ?: (startUs + (clockNs / 1000) % (durationUs - startUs))
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     native.save()
