@@ -74,6 +74,9 @@ class SegmentPreview(private val preview: PreviewPlayer) {
     /** Где сейчас звук — время внутри отрывка (мс), или null, если не играет. */
     fun positionInClipMs(): Long? = if (playing) player.currentPosition else null
 
+    /** Где сейчас звук — время в песне целиком (мс), или null, если не играет. */
+    fun songPositionMs(): Long? = if (playing) (loaded?.second ?: 0L) + player.currentPosition else null
+
     internal fun release() = preview.release()
 }
 

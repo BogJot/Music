@@ -28,7 +28,8 @@ import dev.bogjot.music.domain.CoverDance
 import dev.bogjot.music.domain.ImageMath
 import dev.bogjot.music.domain.ParticleField
 import dev.bogjot.music.domain.ParticleKind
-import dev.bogjot.music.sources.ytm.LyricLine
+import dev.bogjot.music.domain.Karaoke
+import dev.bogjot.music.domain.KaraokeLine
 import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.exp
@@ -75,7 +76,7 @@ class VideoCard(
     /** Для превью: разбор звука короткий и повторяется по кругу. */
     private val loop: Boolean = false,
     /** Текст песни (показывается в раскладке «слева», только строки с привязкой ко времени). */
-    lyrics: List<LyricLine> = emptyList(),
+    lyrics: List<KaraokeLine> = emptyList(),
     /** С какого места песни начинается видео (мс) — чтобы текст шёл вовремя. */
     private val lyricsOffsetMs: Long = 0,
 ) {
@@ -101,7 +102,7 @@ class VideoCard(
     private val sideMode = style.sideLayout
 
     /** Строки текста с привязкой ко времени: текст без времени в видео не показываем — он шёл бы невпопад. */
-    private val lyricLines: List<LyricLine> =
+    private val lyricLines: List<KaraokeLine> =
         if (sideMode) lyrics.filter { it.timeMs != null }.sortedBy { it.timeMs } else emptyList()
 
     /** Есть ли текст песни в кадре. */
@@ -1116,6 +1117,23 @@ class VideoCard(
     private val lyricsMainPaint = lyricsPaint(main = true)
     private val lyricsDimPaint = lyricsPaint(main = false)
 
+    /** Краска поверх слов (свой цвет слова или закраска): тот же шрифт, без второй тени. */
+    private fun paintPaint(main: Boolean) = lyricsPaint(main).apply { clearShadowLayer() }
+    private val lyricsMainInk = paintPaint(main = true)
+    private val lyricsDimInk = paintPaint(main = false)
+
+    /** Слова строк (диапазоны символов в показываемом тексте) и когда до них доходит закраска. */
+    private val lyricWordRanges = HashMap<Int, List<IntRange>>()
+    private val lyricWordStarts = HashMap<Int, LongArray>()
+
+    private fun wordRanges(i: Int): List<IntRange> = lyricWordRanges.getOrPut(i) { Karaoke.words(lyricText(i)) }
+
+    private fun wordStarts(i: Int): LongArray =
+        lyricWordStarts.getOrPut(i) { Karaoke.wordStarts(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs) }
+
+    /** Какую строку рисуем: ещё не спетую, уже спетую или текущую. */
+    private enum class Sung { NOT_YET, DONE, NOW }
+
     /** Строки, разбитые по ширине колонки: ключ — номер строки ×2 (+1 — крупная). */
     private val lyricsLayouts = HashMap<Int, StaticLayout>()
 
@@ -1201,6 +1219,7 @@ class VideoCard(
                         if (top < 0f) break
                         lyricsDimPaint.alpha = neighbourAlpha(k++)
                         drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+                        drawWordInk(canvas, l, i, lyricsDimPaint, lyricsDimInk, top, Int.MAX_VALUE, Sung.DONE, ms)
                         bottom = top - dimGap
                     }
                     i--
@@ -1220,6 +1239,7 @@ class VideoCard(
                     if (top + l.height > layer.height) break
                     lyricsDimPaint.alpha = neighbourAlpha(k++)
                     drawLyricLines(canvas, l, lyricText(i), lyricsDimPaint, top, Int.MAX_VALUE)
+                    drawWordInk(canvas, l, i, lyricsDimPaint, lyricsDimInk, top, Int.MAX_VALUE, Sung.NOT_YET, ms)
                     y = top + l.height + dimGap
                 }
                 i++
@@ -1257,9 +1277,92 @@ class VideoCard(
             canvas.save()
             canvas.scale(scale, scale, cx, cy)
             drawLyricLines(canvas, main, text, lyricsMainPaint, mainTop + dy, chars)
+            drawWordInk(canvas, main, current, lyricsMainPaint, lyricsMainInk, mainTop + dy, chars, Sung.NOW, ms)
             canvas.restore()
         }
         canvas.restore()
+    }
+
+    /**
+     * Цвет поверх слов строки [line]: свой цвет слова и/или закраска. Закраска идёт по слову
+     * слева направо: у текущей строки — по времени, спетые строки закрашены целиком.
+     * Без закраски слова со своим цветом просто показаны этим цветом.
+     */
+    private fun drawWordInk(
+        canvas: Canvas,
+        layout: StaticLayout,
+        line: Int,
+        base: TextPaint,
+        ink: TextPaint,
+        top: Float,
+        chars: Int,
+        sung: Sung,
+        ms: Long,
+    ) {
+        val karaoke = lyricsLook.fill
+        val marks = lyricLines[line].marks
+        if (!karaoke && marks.values.none { it.color != null }) return
+        // Закраска: ещё не спетые строки — без краски (свой цвет слова — это цвет его закраски).
+        if (karaoke && sung == Sung.NOT_YET) return
+        val text = lyricText(line)
+        val words = wordRanges(line)
+        val starts = if (karaoke && sung == Sung.NOW) wordStarts(line) else null
+        val baseAlpha = base.alpha
+        for ((w, range) in words.withIndex()) {
+            val own = marks[w]?.color
+            val color: Int
+            val fraction: Float
+            if (karaoke) {
+                color = own ?: lyricsLook.fillColor
+                fraction = when (sung) {
+                    Sung.DONE -> 1f
+                    Sung.NOT_YET -> 0f
+                    Sung.NOW -> starts?.let { Karaoke.progress(it, w, ms) } ?: 1f
+                }
+            } else {
+                color = own ?: continue
+                fraction = 1f
+            }
+            if (fraction <= 0f) continue
+            val first = range.first
+            val last = minOf(range.last + 1, chars, text.length)
+            if (last <= first) continue
+            ink.color = color
+            ink.alpha = (baseAlpha * Color.alpha(color) / 255f).roundToInt().coerceIn(0, 255)
+            // До какого места (в символах, дробно) слово закрашено.
+            val pos = first + (last - first) * fraction.coerceIn(0f, 1f)
+            val pad = ink.textSize * 0.15f
+            // Слово может оказаться на нескольких строках колонки — красим каждую часть.
+            for (l in layout.getLineForOffset(first)..layout.getLineForOffset(last - 1)) {
+                val lineStart = layout.getLineStart(l)
+                val lineEnd = layout.getLineEnd(l)
+                val segStart = maxOf(first, lineStart)
+                val segEnd = minOf(last, lineEnd)
+                if (segEnd <= segStart || pos <= segStart) continue
+                val x0 = layout.getPrimaryHorizontal(segStart)
+                val x1 = if (segEnd >= lineEnd) layout.getLineRight(l) else layout.getPrimaryHorizontal(segEnd)
+                val xr = if (pos >= segEnd) {
+                    x1 + pad
+                } else {
+                    val whole = pos.toInt()
+                    val a = layout.getPrimaryHorizontal(whole)
+                    val b = if (whole + 1 < segEnd) layout.getPrimaryHorizontal(whole + 1) else x1
+                    a + (b - a) * (pos - whole)
+                }
+                canvas.save()
+                canvas.clipRect(
+                    LYRICS_PAD + minOf(x0 - pad, xr),
+                    top + layout.getLineTop(l) - pad * 2f,
+                    LYRICS_PAD + maxOf(x0 - pad, xr),
+                    top + layout.getLineBottom(l) + pad * 2f,
+                )
+                canvas.drawText(
+                    text, lineStart, minOf(lineEnd, text.length),
+                    LYRICS_PAD + layout.getLineLeft(l), top + layout.getLineBaseline(l), ink,
+                )
+                canvas.restore()
+            }
+        }
     }
 
     /** Прозрачность [k]-й соседней строки (0 — ближайшая). */

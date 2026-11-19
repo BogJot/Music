@@ -212,6 +212,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val videoStyles: dev.bogjot.music.video.VideoStyleStore get() = graph.videoStyles
 
+    /** Свой текст песни для видео (исправления, цвета слов). */
+    val lyricsEdits: dev.bogjot.music.video.LyricsEdits get() = graph.lyricsEdits
+
     suspend fun videoArtwork(url: String?): android.graphics.Bitmap? = graph.videoExporter.artwork(url)
 
     /** Начать делать видео с выбранными настройками (и запомнить их). */
@@ -221,7 +224,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         style: dev.bogjot.music.video.VideoStyle,
         cover: android.graphics.Bitmap? = null,
         trim: dev.bogjot.music.video.VideoTrim = dev.bogjot.music.video.VideoTrim(),
-        lyrics: List<dev.bogjot.music.sources.ytm.LyricLine> = emptyList(),
+        lyrics: List<dev.bogjot.music.domain.KaraokeLine> = emptyList(),
     ) {
         graph.videoStyles.save(style)
         if (graph.videoExporter.start(source, style, cover, trim, lyrics)) {

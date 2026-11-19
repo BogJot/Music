@@ -91,7 +91,7 @@ import dev.bogjot.music.video.CoverShape
 import dev.bogjot.music.video.CoverLayout
 import dev.bogjot.music.video.LyricsAppear
 import dev.bogjot.music.video.LyricsFont
-import dev.bogjot.music.sources.ytm.LyricLine
+import dev.bogjot.music.domain.KaraokeLine
 import dev.bogjot.music.video.GradientDirection
 import dev.bogjot.music.video.ParticleColor
 import dev.bogjot.music.video.ParticleSettings
@@ -183,7 +183,12 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     /** Текст песни: null — ещё ищем, пустой список — не нашли. */
     var lyricsFound by remember { mutableStateOf<dev.bogjot.music.sources.ytm.Lyrics?>(null) }
     var lyricsSearched by remember { mutableStateOf(false) }
-    val lyricLines: List<LyricLine> = lyricsFound?.takeIf { it.synced }?.lines.orEmpty()
+    /** Текст для видео: свой (исправленный) или найденный. null — ещё загружается. */
+    var karaoke by remember { mutableStateOf<List<KaraokeLine>?>(null) }
+    /** Текст исправляли — он сохранён для этой песни. */
+    var karaokeEdited by remember { mutableStateOf(false) }
+    val lyricLines: List<KaraokeLine> = karaoke.orEmpty()
+    val timedLines = lyricLines.count { it.timeMs != null && it.text.isNotBlank() }
     /** Цвета для фона и рисунка: сначала два цвета обложки, потом обычные. */
     val swatches = remember(artwork) {
         val accent = VideoCard.accentColor(artwork)
@@ -195,8 +200,19 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
         artworkLoaded = true
     }
     LaunchedEffect(source.playbackUrl) {
-        lyricsFound = main.videoLyrics(source)
+        val found = main.videoLyrics(source)
+        lyricsFound = found
         lyricsSearched = true
+        val saved = withContext(Dispatchers.IO) { main.lyricsEdits.load(source.playbackUrl) }
+        karaokeEdited = saved != null
+        karaoke = saved ?: fromFound(found)
+    }
+    // Исправленный текст сохраняется для этой песни (не на каждую букву — с небольшой паузой).
+    LaunchedEffect(karaoke, karaokeEdited) {
+        val lines = karaoke ?: return@LaunchedEffect
+        if (!karaokeEdited) return@LaunchedEffect
+        delay(500)
+        withContext(Dispatchers.IO) { runCatching { main.lyricsEdits.save(source.playbackUrl, lines) } }
     }
     LaunchedEffect(backgroundVersion) {
         customBackground = withContext(Dispatchers.IO) { runCatching { main.videoStyles.loadCustomBackground() }.getOrNull() }
@@ -283,7 +299,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
             LivePreview(
                 scene = scene,
                 durationMs = source.durationMs ?: DEFAULT_DURATION_MS,
-                songTimeMs = { preview.positionInClipMs()?.let { trimFromMs + it } },
+                songTimeMs = { preview.songPositionMs() },
                 backgroundVideo = main.videoStyles.backgroundVideoFile.takeIf { style.background == BackgroundKind.VIDEO },
                 videoVersion = videoVersion,
                 modifier = Modifier
@@ -705,9 +721,11 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                         val look = style.lyrics
                         val status = when {
                             !lyricsSearched -> "Ищу текст песни…"
-                            lyricsFound == null -> "Текст этой песни не нашёлся — справа будут только название и полоса."
-                            lyricLines.isEmpty() -> "Нашёлся текст без привязки ко времени — в видео он шёл бы невпопад, " +
-                                "поэтому справа будут только название и полоса."
+                            karaokeEdited && timedLines > 0 -> "Ваш текст песни — строки появляются в заданное время."
+                            lyricLines.isEmpty() -> "Текст этой песни не нашёлся. Можно вставить свой текст внизу этой вкладки " +
+                                "и расставить время под музыку."
+                            timedLines == 0 -> "Нашёлся текст без привязки ко времени. Внизу этой вкладки можно расставить время " +
+                                "под музыку — тогда он появится в видео."
                             else -> "Текст найден (${lyricsFound?.source}) — строки появляются точно под музыку."
                         }
                         Group("Текст песни", hint = status)
@@ -767,7 +785,40 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 style = style.copy(lyrics = look.copy(neighbours = !look.neighbours))
                             }
                         }
-                        ResetButton("Сбросить текст") { style = style.copy(lyrics = defaults.lyrics) }
+                        Section(
+                            "Закраска слов",
+                            hint = "Пока строку поют, слова по очереди закрашиваются другим цветом — как в караоке. " +
+                                "У каждого слова можно выбрать свой цвет и время (внизу, в словах песни).",
+                        ) {
+                            Pill("Без закраски", selected = !look.fill) { style = style.copy(lyrics = look.copy(fill = false)) }
+                            Pill("Закрашивать слова", selected = look.fill) { style = style.copy(lyrics = look.copy(fill = true)) }
+                        }
+                        if (look.fill) {
+                            Group("Цвет закраски")
+                            ColorRow(look.fillColor, swatches) { style = style.copy(lyrics = look.copy(fillColor = it)) }
+                        }
+                        ResetButton("Сбросить вид текста") { style = style.copy(lyrics = defaults.lyrics) }
+                        if (karaoke != null) {
+                            LyricsEditor(
+                                lines = lyricLines,
+                                onChange = {
+                                    karaoke = it
+                                    karaokeEdited = true
+                                },
+                                edited = karaokeEdited,
+                                onRestore = {
+                                    main.lyricsEdits.clear(source.playbackUrl)
+                                    karaokeEdited = false
+                                    karaoke = fromFound(lyricsFound)
+                                },
+                                preview = preview,
+                                songUrl = source.playbackUrl,
+                                songMs = songMs,
+                                fill = look.fill,
+                                fillColor = look.fillColor,
+                                swatches = swatches,
+                            )
+                        }
                     }
 
                     EditorTab.EFFECTS -> {
@@ -932,7 +983,7 @@ private fun percent(value: Float) = "${(value * 100).roundToInt()} %"
 private fun snapMiddle(value: Float) = if (abs(value - 0.5f) < 0.03f) 0.5f else value
 
 @Composable
-private fun Section(title: String, hint: String? = null, content: @Composable () -> Unit) {
+internal fun Section(title: String, hint: String? = null, content: @Composable () -> Unit) {
     Group(title, hint)
     Row(
         Modifier
@@ -946,7 +997,7 @@ private fun Section(title: String, hint: String? = null, content: @Composable ()
 }
 
 @Composable
-private fun Group(title: String, hint: String? = null) {
+internal fun Group(title: String, hint: String? = null) {
     Column(Modifier.padding(top = 12.dp)) {
         Text(
             title,
@@ -967,7 +1018,7 @@ private fun Group(title: String, hint: String? = null) {
 }
 
 @Composable
-private fun SliderRow(
+internal fun SliderRow(
     title: String,
     value: Float,
     label: String,
@@ -1043,7 +1094,7 @@ private fun QualityRow(quality: VideoQuality, durationMs: Long, onPick: (VideoQu
 }
 
 @Composable
-private fun ResetButton(text: String, onClick: () -> Unit) {
+internal fun ResetButton(text: String, onClick: () -> Unit) {
     Row(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
         Pill(text, onClick = onClick)
     }
@@ -1098,7 +1149,7 @@ private fun buildScene(
     artwork: Bitmap?,
     custom: Bitmap?,
     music: Spectrum,
-    lyrics: List<LyricLine>,
+    lyrics: List<KaraokeLine>,
 ): PreviewScene {
     val card = VideoCard(
         title = source.title,
@@ -1225,7 +1276,7 @@ private val PALETTE = listOf(
  * всеми цветами; выбранный там цвет появляется отдельным кружком.
  */
 @Composable
-private fun ColorRow(selected: Int, colors: List<Int>, onPick: (Int) -> Unit) {
+internal fun ColorRow(selected: Int, colors: List<Int>, onPick: (Int) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -1553,3 +1604,7 @@ private const val MIN_STEP = 0.004f
 private const val PREVIEW_FPS = 30
 private const val PREVIEW_BARS = 48
 private const val DEFAULT_DURATION_MS = 200_000L
+
+/** Найденный текст → строки для видео (у текста без привязки ко времени время не задано). */
+private fun fromFound(found: dev.bogjot.music.sources.ytm.Lyrics?): List<KaraokeLine> =
+    found?.lines?.map { KaraokeLine(if (found.synced) it.timeMs else null, it.text) }.orEmpty()

@@ -2,7 +2,7 @@
 
 package dev.bogjot.music.video
 
-import dev.bogjot.music.sources.ytm.LyricLine
+import dev.bogjot.music.domain.KaraokeLine
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -110,7 +110,7 @@ class VideoExporter(
         style: VideoStyle,
         cover: Bitmap? = null,
         trim: VideoTrim = VideoTrim(),
-        lyrics: List<LyricLine> = emptyList(),
+        lyrics: List<KaraokeLine> = emptyList(),
     ): Boolean {
         if (job?.isActive == true) return false
         val name = "${source.artist} — ${source.title}"
@@ -148,7 +148,7 @@ class VideoExporter(
         style: VideoStyle,
         cover: Bitmap?,
         trim: VideoTrim,
-        lyrics: List<LyricLine>,
+        lyrics: List<KaraokeLine>,
         report: (String, Float) -> Unit,
     ): Pair<Uri, Long> {
         val dir = workDir.apply { deleteRecursively(); mkdirs() }

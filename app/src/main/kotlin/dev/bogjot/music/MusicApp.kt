@@ -108,6 +108,7 @@ class AppGraph(context: Context) : PlaybackDependencies {
 
     /** Настройки видео (запоминаются) и своя картинка для фона. */
     val videoStyles = dev.bogjot.music.video.VideoStyleStore(context)
+    val lyricsEdits = dev.bogjot.music.video.LyricsEdits(context)
 
     /** «Сохранить как видео». */
     val videoExporter = dev.bogjot.music.video.VideoExporter(

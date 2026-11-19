@@ -172,6 +172,10 @@ data class LyricsSettings(
     val beat: Boolean = false,
     /** Показывать соседние строки (предыдущую и следующую) бледнее. */
     val neighbours: Boolean = true,
+    /** Закраска: слова по очереди закрашиваются, пока их поют (как в караоке). */
+    val fill: Boolean = false,
+    /** Цвет закраски (у слова может быть свой). */
+    val fillColor: Int = 0xFFFACC15.toInt(),
 )
 
 /** Дополнительные эффекты (можно несколько). Всё плавное — без вспышек и тряски. */
@@ -392,6 +396,8 @@ class VideoStyleStore(private val context: Context) {
                 sway = prefs.float("lyrics_sway", dl.sway),
                 beat = prefs.getBoolean("lyrics_beat", dl.beat),
                 neighbours = prefs.getBoolean("lyrics_neighbours", dl.neighbours),
+                fill = prefs.getBoolean("lyrics_fill", dl.fill),
+                fillColor = prefs.getInt("lyrics_fill_color", dl.fillColor),
             ),
             pulses = if (prefs.contains("pulses")) {
                 PulseSource.parse(prefs.getString("pulses", null))
@@ -476,6 +482,8 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("lyrics_sway", style.lyrics.sway)
             .putBoolean("lyrics_beat", style.lyrics.beat)
             .putBoolean("lyrics_neighbours", style.lyrics.neighbours)
+            .putBoolean("lyrics_fill", style.lyrics.fill)
+            .putInt("lyrics_fill_color", style.lyrics.fillColor)
             .putString("pulses", PulseSource.format(style.pulses))
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)
