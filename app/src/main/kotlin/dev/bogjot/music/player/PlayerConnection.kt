@@ -231,6 +231,16 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
 
     fun clear() = withController { it.clearMediaItems() }
 
+    /** Новая обрезка трека [trackId] — у всех его копий в очереди. */
+    fun updateClipping(trackId: Long, clipping: MediaItem.ClippingConfiguration) = withController { c ->
+        for (i in 0 until c.mediaItemCount) {
+            val item = c.getMediaItemAt(i)
+            if (PlaybackContract.trackIdOf(item) == trackId && item.clippingConfiguration != clipping) {
+                c.replaceMediaItem(i, item.buildUpon().setClippingConfiguration(clipping).build())
+            }
+        }
+    }
+
     fun release() {
         controller?.removeListener(playerListener)
         MediaController.releaseFuture(controllerFuture)

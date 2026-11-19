@@ -10,6 +10,7 @@ import dev.bogjot.music.sources.api.HttpProfile
 import dev.bogjot.music.sources.api.PlaybackSource
 import dev.bogjot.music.sources.api.SourceException
 import dev.bogjot.music.sources.api.StreamResolver
+import dev.bogjot.music.sources.newpipe.HlsDownloader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -228,7 +229,7 @@ class Downloads(
         val (streamUrl, profile) = when (val source = resolved.source) {
             is PlaybackSource.DashManifest -> source.baseUrl to source.http
             is PlaybackSource.Progressive -> source.url to source.http
-            is PlaybackSource.Hls -> throw HlsOnly()
+            is PlaybackSource.Hls -> return fetchHls(source, target, onFraction)
         }
         target.parentFile?.mkdirs()
         val temp = File(target.path + ".part")
@@ -257,6 +258,41 @@ class Downloads(
         }
         if (temp.length() == 0L) throw IOException("файл пустой")
         target.delete()
+        if (!temp.renameTo(target)) throw IOException("не удалось сохранить файл")
+        return target
+    }
+
+    /**
+     * Звук кусочками (HLS, так отдаёт SoundCloud): скачать все кусочки, склеить и, если нужно,
+     * перепаковать в обычный файл, чтобы работала перемотка.
+     */
+    private fun fetchHls(source: PlaybackSource.Hls, target: File, onFraction: (Float) -> Unit): File {
+        target.parentFile?.mkdirs()
+        val temp = File(target.path + ".part")
+        temp.delete()
+        val container = try {
+            temp.outputStream().buffered().use { out ->
+                HlsDownloader.download(client, source.url, source.http.headers, out, onFraction)
+            }
+        } catch (e: HlsDownloader.Protected) {
+            temp.delete()
+            throw HlsOnly()
+        } catch (e: IOException) {
+            temp.delete()
+            throw e
+        }
+        if (temp.length() == 0L) throw IOException("файл пустой")
+        target.delete()
+        val needsRemux = container == HlsDownloader.Container.MPEG_TS || container == HlsDownloader.Container.FMP4
+        if (needsRemux) {
+            val packed = File(target.path + ".m4a.part")
+            if (AudioRemux.toM4a(temp, packed) && packed.renameTo(target)) {
+                temp.delete()
+                return target
+            }
+            packed.delete()
+            // Не получилось перепаковать — оставляем склеенный файл: слушать можно, перемотка хуже.
+        }
         if (!temp.renameTo(target)) throw IOException("не удалось сохранить файл")
         return target
     }
@@ -320,7 +356,7 @@ class Downloads(
     // ---------- Ошибки ----------
 
     private class Offline : IOException("нет интернета")
-    private class HlsOnly : IOException("этот формат нельзя скачать")
+    private class HlsOnly : IOException("звук защищён, скачать нельзя")
     private class HttpError(val code: Int) : IOException("сервер ответил $code")
 
     private fun Throwable.isNetworkError(): Boolean =
@@ -336,7 +372,7 @@ class Downloads(
         }
         is SourceException.Unavailable -> e.message ?: "песня недоступна"
         is SourceException.RateLimited -> "YouTube временно ограничил запросы"
-        is HlsOnly -> "этот формат нельзя скачать"
+        is HlsOnly -> "звук защищён, скачать нельзя"
         else -> if (e.isNetworkError()) "плохая связь" else e.message ?: "не удалось скачать"
     }
 

@@ -58,7 +58,11 @@ data class Track(
     val moodKnown: Boolean = false,
     /** Настроение выбрано вручную. */
     val moodManual: Boolean = false,
+    /** Обрезка при прослушивании: откуда начинать и где закончить (null — с начала / до конца). */
+    val trimStartMs: Long? = null,
+    val trimEndMs: Long? = null,
 ) {
+    val isTrimmed: Boolean get() = trimStartMs != null || trimEndMs != null
     val isPlayable: Boolean get() = playbackUrl != null
     val isDownloaded: Boolean get() = downloadState == DownloadState.DONE
 }
@@ -245,6 +249,9 @@ class LibraryRepository(private val db: MusicDatabase) {
 
     suspend fun resetMoodAuto() = tracks.resetMoodAuto()
 
+    /** Обрезка при прослушивании; null — без обрезки с этой стороны. */
+    suspend fun setTrim(id: Long, startMs: Long?, endMs: Long?) = tracks.setTrim(id, startMs, endMs)
+
     /** Статистика прослушиваний за период. */
     suspend fun stats(period: StatsPeriod): Stats {
         val rows: List<TrackPlaysRow>
@@ -350,6 +357,8 @@ class LibraryRepository(private val db: MusicDatabase) {
         moods = MoodCategory.parse(moodManual ?: moodAuto),
         moodKnown = moodManual != null || moodAuto != null,
         moodManual = moodManual != null,
+        trimStartMs = trimStartMs,
+        trimEndMs = trimEndMs,
     )
 }
 

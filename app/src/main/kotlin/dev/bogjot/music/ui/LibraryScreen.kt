@@ -440,6 +440,9 @@ fun DownloadMenuItem(track: Track, main: MainViewModel, close: () -> Unit) {
         MenuItem("Лента по этому треку") { close(); main.startRadio(track) }
     }
     MenuItem("Заменить версию") { close(); main.versionTarget.value = track }
+    if (track.isPlayable) {
+        MenuItem(if (track.isTrimmed) "Обрезка песни…" else "Обрезать песню…") { close(); main.trimTarget.value = track }
+    }
     if (track.isDownloaded) {
         MenuItem("Удалить с телефона") { close(); main.deleteDownload(track) }
     } else {
@@ -470,11 +473,12 @@ fun LibraryTrackRow(
         DownloadState.FAILED -> "не скачалось: ${track.downloadError ?: "ошибка"}"
         else -> base
     }
+    val trimmedMs = track.durationMs?.let { (track.trimEndMs ?: it) - (track.trimStartMs ?: 0L) }
     TrackRow(
         title = track.title,
-        subtitle = subtitle,
+        subtitle = if (track.isTrimmed) "✂ $subtitle" else subtitle,
         artworkUrl = track.artworkUrl,
-        durationMs = track.durationMs,
+        durationMs = if (track.isTrimmed) trimmedMs else track.durationMs,
         highlighted = highlighted,
         enabled = track.isPlayable,
         downloaded = track.isDownloaded,

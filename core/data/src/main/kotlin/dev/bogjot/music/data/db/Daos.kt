@@ -87,6 +87,9 @@ interface TrackDao {
     @Query("SELECT local_path FROM tracks WHERE playback_url = :url AND download_state = 'DONE' LIMIT 1")
     suspend fun localPathFor(url: String): String?
 
+    @Query("UPDATE tracks SET trim_start_ms = :startMs, trim_end_ms = :endMs WHERE id = :id")
+    suspend fun setTrim(id: Long, startMs: Long?, endMs: Long?)
+
     @Query("UPDATE tracks SET rating = :rating WHERE id = :id")
     suspend fun setRating(id: Long, rating: Int?)
 

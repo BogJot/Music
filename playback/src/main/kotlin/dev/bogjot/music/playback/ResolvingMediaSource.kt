@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.CompositeMediaSource
 import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.exoplayer.source.MediaPeriod
+import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.Allocator
@@ -61,7 +62,18 @@ internal class ResolvingMediaSourceFactory(
     override fun getSupportedTypes(): IntArray =
         intArrayOf(C.CONTENT_TYPE_OTHER, C.CONTENT_TYPE_DASH, C.CONTENT_TYPE_HLS)
 
-    override fun createMediaSource(mediaItem: MediaItem): MediaSource =
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val source = createResolving(mediaItem)
+        val clip = mediaItem.clippingConfiguration
+        if (clip == MediaItem.ClippingConfiguration.UNSET) return source
+        // Песня обрезана — играем только выбранный кусок.
+        return ClippingMediaSource.Builder(source)
+            .setClippingConfiguration(clip)
+            .setAllowUnseekableMedia(true)
+            .build()
+    }
+
+    private fun createResolving(mediaItem: MediaItem): MediaSource =
         ResolvingMediaSource(mediaItem, scope) { item ->
             val local = runCatching { offlineFiles.fileFor(item.mediaId) }.getOrNull()
             if (local != null && local.exists()) {

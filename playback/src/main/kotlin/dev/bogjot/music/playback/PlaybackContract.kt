@@ -3,6 +3,7 @@ package dev.bogjot.music.playback
 import android.net.Uri
 import dev.bogjot.music.sources.api.ArtworkUrl
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 
@@ -29,9 +30,12 @@ object PlaybackContract {
         artworkUrl: String?,
         durationMs: Long?,
         trackId: Long? = null,
+        clipStartMs: Long? = null,
+        clipEndMs: Long? = null,
     ): MediaItem = withPlaybackUri(
         MediaItem.Builder()
             .setMediaId(source)
+            .setClippingConfiguration(clipping(clipStartMs, clipEndMs))
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
@@ -46,6 +50,15 @@ object PlaybackContract {
             )
             .build(),
     )
+
+    /** Обрезка песни при прослушивании (UNSET — без обрезки). */
+    fun clipping(startMs: Long?, endMs: Long?): MediaItem.ClippingConfiguration {
+        if (startMs == null && endMs == null) return MediaItem.ClippingConfiguration.UNSET
+        return MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(startMs ?: 0L)
+            .setEndPositionMs(endMs ?: C.TIME_END_OF_SOURCE)
+            .build()
+    }
 
     /** id трека в библиотеке или null. */
     fun trackIdOf(item: MediaItem?): Long? =

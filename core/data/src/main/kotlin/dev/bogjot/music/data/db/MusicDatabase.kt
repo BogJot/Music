@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class, PlayEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -63,9 +63,17 @@ abstract class MusicDatabase : RoomDatabase() {
             }
         }
 
+        /** Версия 7: обрезка песни при прослушивании. */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN trim_start_ms INTEGER")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN trim_end_ms INTEGER")
+            }
+        }
+
         fun create(context: Context): MusicDatabase =
             Room.databaseBuilder(context, MusicDatabase::class.java, "music.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
     }
 }

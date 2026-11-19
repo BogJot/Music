@@ -170,6 +170,11 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
     VideoEditorHost(main)
     VideoExportDialog(main)
 
+    val trimTarget by main.trimTarget.collectAsStateWithLifecycle()
+    trimTarget?.let { track ->
+        TrimDialog(track, main, onDismiss = { main.trimTarget.value = null })
+    }
+
     val versionTarget by main.versionTarget.collectAsStateWithLifecycle()
     versionTarget?.let { track ->
         VersionDialog(track, main, onDismiss = { main.versionTarget.value = null })

@@ -48,6 +48,9 @@ data class TrackEntity(
     @ColumnInfo(name = "mood_auto") val moodAuto: String? = null,
     /** Настроения, выбранные вручную; если заданы, автоматические не используются. */
     @ColumnInfo(name = "mood_manual") val moodManual: String? = null,
+    /** Обрезка при прослушивании: откуда начинать и где закончить (null — с начала / до конца). */
+    @ColumnInfo(name = "trim_start_ms") val trimStartMs: Long? = null,
+    @ColumnInfo(name = "trim_end_ms") val trimEndMs: Long? = null,
 )
 
 @Entity(tableName = "playlists")

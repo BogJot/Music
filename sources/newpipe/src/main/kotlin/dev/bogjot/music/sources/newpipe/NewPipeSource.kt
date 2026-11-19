@@ -293,6 +293,14 @@ class NewPipeSource private constructor() :
                 compareBy<AudioStream>(
                     { if (it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP) 1 else 0 },
                     { it.averageBitrate },
+                    // При равном битрейте: AAC и MP3 надёжнее скачиваются и перематываются, чем Opus.
+                    {
+                        when (it.format) {
+                            org.schabi.newpipe.extractor.MediaFormat.M4A -> 2
+                            org.schabi.newpipe.extractor.MediaFormat.MP3 -> 1
+                            else -> 0
+                        }
+                    },
                 ),
             )
         }

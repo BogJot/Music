@@ -71,6 +71,23 @@ class LiveTest {
     }
 
     @Test
+    fun downloadSoundCloud() = runBlocking {
+        live()
+        val track = source.search("lofi hip hop", SearchSource.SOUNDCLOUD).first()
+        val resolved = source.resolve(track.ref.url)
+        println("LIVE SoundCloud stream: ${resolved.formatDescription} ${resolved.source.javaClass.simpleName}")
+        val hls = resolved.source as? dev.bogjot.music.sources.api.PlaybackSource.Hls
+        if (hls == null) {
+            println("LIVE SoundCloud: не HLS, качается обычным способом")
+            return@runBlocking
+        }
+        val out = java.io.ByteArrayOutputStream()
+        val container = HlsDownloader.download(client, hls.url, hls.http.headers, out) {}
+        println("LIVE SoundCloud download: ${out.size()} байт, $container")
+        assertTrue(out.size() > 100_000)
+    }
+
+    @Test
     fun spotifyTrackIsMatchedOnYoutubeMusic() = runBlocking {
         live()
         val spotify = SpotifyLinkResolver(client)

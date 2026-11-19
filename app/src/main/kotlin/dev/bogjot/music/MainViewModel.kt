@@ -453,6 +453,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Обрезка песни ----------
+
+    /** Трек, для которого открыто окно «Обрезать песню» (окно рисует AppRoot). */
+    val trimTarget = MutableStateFlow<Track?>(null)
+
+    /** Сохранить обрезку; null с обеих сторон — играть целиком. */
+    fun setTrim(track: Track, startMs: Long?, endMs: Long?) = launchSafely {
+        library.setTrim(track.id, startMs, endMs)
+        player.updateClipping(track.id, PlaybackContract.clipping(startMs, endMs))
+        say(if (startMs == null && endMs == null) "Песня снова играет целиком" else "Песня обрезана")
+    }
+
     // ---------- Замена версии ----------
 
     /** Трек, для которого открыт выбор версии (окно рисует AppRoot). */
@@ -682,6 +694,8 @@ fun Track.toMediaItem(): MediaItem? = playbackUrl?.let { url ->
         artworkUrl = artworkUrl,
         durationMs = durationMs,
         trackId = id,
+        clipStartMs = trimStartMs,
+        clipEndMs = trimEndMs,
     )
 }
 
