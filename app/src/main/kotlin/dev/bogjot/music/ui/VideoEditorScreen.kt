@@ -142,6 +142,9 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     var customCover by remember { mutableStateOf<Bitmap?>(null) }
     var customBackground by remember { mutableStateOf<Bitmap?>(null) }
     var backgroundVersion by remember { mutableIntStateOf(0) }
+    /** Своё видео для фона: номер версии (меняется, когда выбрали другое) и идёт ли копирование. */
+    var videoVersion by remember { mutableIntStateOf(0) }
+    var videoLoading by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(EditorTab.BACKGROUND) }
     /** Последним двигали правый кружок отрезка. */
     var movedEnd by remember { mutableStateOf(false) }
@@ -223,6 +226,22 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
             }
         }
     }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                videoLoading = true
+                val result = withContext(Dispatchers.IO) { runCatching { main.videoStyles.setBackgroundVideo(uri) } }
+                videoLoading = false
+                if (result.isSuccess) {
+                    videoVersion++
+                    style = style.copy(background = BackgroundKind.VIDEO)
+                } else {
+                    Toast.makeText(context, "Не удалось открыть видео: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    val videoOnly = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -265,6 +284,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                 scene = scene,
                 durationMs = source.durationMs ?: DEFAULT_DURATION_MS,
                 songTimeMs = { preview.positionInClipMs()?.let { trimFromMs + it } },
+                backgroundVideo = main.videoStyles.backgroundVideoFile.takeIf { style.background == BackgroundKind.VIDEO },
+                videoVersion = videoVersion,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(280.dp)
@@ -330,6 +351,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill(b.title, selected = style.background == b) {
                                     if (b == BackgroundKind.CUSTOM && customBackground == null) {
                                         backgroundPicker.launch(imageOnly)
+                                    } else if (b == BackgroundKind.VIDEO && !main.videoStyles.backgroundVideoFile.exists()) {
+                                        videoPicker.launch(videoOnly)
                                     } else {
                                         style = style.copy(background = b)
                                     }
@@ -338,6 +361,18 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             if (style.background == BackgroundKind.CUSTOM) {
                                 Pill("Другая картинка…") { backgroundPicker.launch(imageOnly) }
                             }
+                            if (style.background == BackgroundKind.VIDEO) {
+                                Pill("Другое видео…") { videoPicker.launch(videoOnly) }
+                            }
+                        }
+                        if (videoLoading) {
+                            Group("Загружаю видео…", hint = "Большое видео копируется несколько секунд.")
+                        } else if (style.background == BackgroundKind.VIDEO) {
+                            Group(
+                                "Видео на фоне",
+                                hint = "Видео из Галереи повторяется по кругу всё время ролика. Его звук выключен — играет песня. " +
+                                    "Ниже можно размыть и затемнить его.",
+                            )
                         }
                         when (style.background) {
                             BackgroundKind.COLOR -> {
@@ -1119,27 +1154,52 @@ private fun buildScene(
  * поэтому полоски примерные.
  */
 @Composable
-private fun LivePreview(scene: PreviewScene?, durationMs: Long, songTimeMs: () -> Long?, modifier: Modifier) {
+private fun LivePreview(
+    scene: PreviewScene?,
+    durationMs: Long,
+    songTimeMs: () -> Long?,
+    backgroundVideo: java.io.File?,
+    videoVersion: Int,
+    modifier: Modifier,
+) {
     var clockNs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { clockNs = it - start }
     }
+    fun timeUs(): Long {
+        val durationUs = max(durationMs, 10_000L) * 1000
+        val startUs = durationUs * 3 / 10
+        // Играет отрезок — картинка идёт вместе со звуком (текст песни совпадает).
+        return songTimeMs()?.times(1000) ?: (startUs + (clockNs / 1000) % (durationUs - startUs))
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         if (scene == null) {
             CircularProgressIndicator(color = Color.White)
         } else {
             val ratio = scene.card.width.toFloat() / scene.card.height
+            val previewWidth = if (ratio > maxWidth / maxHeight) maxWidth else maxHeight * ratio
             val canvasModifier = if (ratio > maxWidth / maxHeight) {
                 Modifier.width(maxWidth).height(maxWidth / ratio)
             } else {
                 Modifier.height(maxHeight).width(maxHeight * ratio)
             }
+            val card = scene.card
+            if (card.videoBackground && backgroundVideo != null) {
+                val previewScale = with(density) { previewWidth.toPx() } / card.width
+                BackgroundVideoView(
+                    file = backgroundVideo,
+                    version = videoVersion,
+                    blurPx = card.backgroundBlurSigma * previewScale,
+                    dim = card.backgroundDim,
+                    grayscale = card.style.has(VideoEffect.BLACK_WHITE),
+                    scale = { card.backgroundScale(timeUs()) },
+                    modifier = canvasModifier.clip(RoundedCornerShape(10.dp)),
+                )
+            }
             Canvas(canvasModifier.clip(RoundedCornerShape(10.dp))) {
-                val durationUs = max(durationMs, 10_000L) * 1000
-                val startUs = durationUs * 3 / 10
-                // Играет отрезок — картинка идёт вместе со звуком (текст песни совпадает).
-                val timeUs = songTimeMs()?.times(1000) ?: (startUs + (clockNs / 1000) % (durationUs - startUs))
+                val timeUs = timeUs()
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     native.save()

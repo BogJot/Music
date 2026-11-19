@@ -64,7 +64,7 @@ class VideoCard(
     private val artist: String,
     private val artwork: Bitmap?,
     private val customBackground: Bitmap?,
-    private val style: VideoStyle,
+    val style: VideoStyle,
     private val durationMs: Long,
     private val frames: List<FloatArray>,
     bass: FloatArray,
@@ -281,6 +281,8 @@ class VideoCard(
             }
             BackgroundKind.CUSTOM_GRADIENT -> drawUserGradient(canvas, paint)
             BackgroundKind.BLACK -> canvas.drawColor(BLACK)
+            // Видео ляжет под этот слой; здесь только рисунок пальцем (если есть).
+            BackgroundKind.VIDEO -> Unit
             BackgroundKind.CUSTOM -> {
                 val image = customBackground ?: artwork
                 if (image != null) {
@@ -298,6 +300,19 @@ class VideoCard(
         }
         return bitmap
     }
+
+    /** Фон — своё видео: оно лежит под остальными слоями, а [drawBackground] прозрачный. */
+    val videoBackground: Boolean get() = style.background == BackgroundKind.VIDEO
+
+    /** Размытие фона по Гауссу (сигма в точках кадра) — как у картинки. */
+    val backgroundBlurSigma: Float
+        get() {
+            val amount = style.blur.coerceIn(0f, 1f)
+            return amount * amount * MAX_BLUR * max(width, height)
+        }
+
+    /** Затемнение фона: 0 — нет, 1 — чёрный. */
+    val backgroundDim: Float get() = style.dim.coerceIn(0f, 1f) * MAX_DIM
 
     /** Градиент из выбранных цветов. */
     private fun drawUserGradient(canvas: Canvas, paint: Paint) {

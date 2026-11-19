@@ -27,6 +27,7 @@ enum class VideoFormat(val title: String, val width: Int, val height: Int) {
 enum class BackgroundKind(val title: String) {
     COVER("Обложка"),
     CUSTOM("Своя картинка"),
+    VIDEO("Своё видео"),
     COLOR("Цвет"),
     CUSTOM_GRADIENT("Градиент"),
     GRADIENT("Цвета обложки"),
@@ -34,7 +35,7 @@ enum class BackgroundKind(val title: String) {
     ;
 
     /** Фон — картинка (его можно размыть и затемнить). */
-    val isImage: Boolean get() = this == COVER || this == CUSTOM
+    val isImage: Boolean get() = this == COVER || this == CUSTOM || this == VIDEO
 }
 
 /**
@@ -312,6 +313,29 @@ class VideoStyleStore(private val context: Context) {
     /** Своя картинка для фона (уменьшенная копия выбранной из Галереи). */
     val customBackgroundFile: File get() = File(context.filesDir, "video_background.jpg")
 
+    /** Своё видео для фона (копия выбранного в Галерее). */
+    val backgroundVideoFile: File get() = File(context.filesDir, "video_background.mp4")
+
+    /** Скопировать видео из Галереи. Бросает исключение, если файл не читается или это не видео. */
+    fun setBackgroundVideo(uri: Uri) {
+        val temp = File(context.filesDir, "video_background.mp4.part")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            temp.outputStream().use { input.copyTo(it, 1 shl 16) }
+        } ?: throw java.io.IOException("не удалось открыть видео")
+        val ok = runCatching {
+            android.media.MediaMetadataRetriever().use { r ->
+                r.setDataSource(temp.path)
+                r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+            }
+        }.getOrDefault(false)
+        if (!ok) {
+            temp.delete()
+            throw java.io.IOException("это не видео")
+        }
+        backgroundVideoFile.delete()
+        if (!temp.renameTo(backgroundVideoFile)) throw java.io.IOException("не удалось сохранить видео")
+    }
+
     /** Рисунок на фоне. */
     private val drawingFile: File get() = File(context.filesDir, "video_drawing.txt")
 
@@ -405,7 +429,9 @@ class VideoStyleStore(private val context: Context) {
             showTime = prefs.getBoolean("show_time", d.showTime),
             quality = enumOr(prefs.getString("quality", null), d.quality),
         )
-        return if (style.background == BackgroundKind.CUSTOM && !customBackgroundFile.exists()) {
+        val missing = (style.background == BackgroundKind.CUSTOM && !customBackgroundFile.exists()) ||
+            (style.background == BackgroundKind.VIDEO && !backgroundVideoFile.exists())
+        return if (missing) {
             style.copy(background = d.background)
         } else {
             style

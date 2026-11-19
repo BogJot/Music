@@ -17,6 +17,10 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.RgbFilter
+import androidx.media3.effect.GaussianBlur
 import androidx.media3.common.Effect
 import androidx.media3.common.OverlaySettings
 import androidx.media3.effect.StaticOverlaySettings
@@ -215,10 +219,17 @@ class VideoExporter(
             bitmap.recycle()
         }
 
+        // Своё видео на фоне.
+        val backgroundVideo = if (card.videoBackground) {
+            styles.backgroundVideoFile.takeIf { it.exists() } ?: throw IOException("видео для фона не найдено — выберите его заново")
+        } else {
+            null
+        }
+
         // 4. Сборка видео.
         val output = File(dir, "video.mp4")
         val start = download + ANALYSIS_SHARE
-        transform(card, background, audio, startMs, endMs, style, output) { f ->
+        transform(card, background, backgroundVideo, audio, startMs, endMs, style, output) { f ->
             report("Собираю видео…", start + f * (1f - start))
         }
 
@@ -232,6 +243,7 @@ class VideoExporter(
     private suspend fun transform(
         card: VideoCard,
         background: File,
+        backgroundVideo: File?,
         audio: File,
         startMs: Long,
         endMs: Long,
@@ -246,12 +258,15 @@ class VideoExporter(
         val videoEffects = ArrayList<Effect>()
 
         // Фон может медленно наезжать или «дышать» на басах. Остальное стоит на месте.
-        if (card.backgroundMoves) {
-            videoEffects += MatrixTransformation { timeUs ->
+        val backgroundMotion: Effect? = if (card.backgroundMoves) {
+            MatrixTransformation { timeUs ->
                 val scale = card.backgroundScale(timeUs)
                 Matrix().apply { setScale(scale, scale) }
             }
+        } else {
+            null
         }
+        if (backgroundVideo == null) backgroundMotion?.let { videoEffects += it }
 
         // Положение слоя: середина — ([centerX], [centerY]) в пикселях кадра.
         fun at(centerX: Float, centerY: Float): StaticOverlaySettings.Builder =
@@ -259,6 +274,14 @@ class VideoExporter(
                 .setBackgroundFrameAnchor(2f * centerX / card.width - 1f, 1f - 2f * centerY / card.height)
 
         val overlays = ArrayList<TextureOverlay>()
+
+        // Под видео-фоном картинка фона прозрачная; в ней только рисунок пальцем — кладём его поверх видео.
+        if (backgroundVideo != null && !card.style.drawing.isEmpty) {
+            val drawing = withContext(Dispatchers.Default) {
+                StraightAlpha.copyOf(android.graphics.BitmapFactory.decodeFile(background.path))
+            }
+            overlays += BitmapOverlay.createStaticBitmapOverlay(drawing)
+        }
 
         // Частицы: слой в половину размера кадра, растянутый вдвое.
         card.particles?.let { particles ->
@@ -336,21 +359,35 @@ class VideoExporter(
                 }
             }
         }
-        videoEffects += OverlayEffect(overlays)
-
         // Сжатие: кадр собирается в полном размере, а для маленького файла уменьшается в конце.
         val frameShortSide = minOf(card.width, card.height)
-        if (quality.shortSide < frameShortSide) videoEffects += Presentation.createForShortSide(quality.shortSide)
+        val shrink: Effect? = if (quality.shortSide < frameShortSide) Presentation.createForShortSide(quality.shortSide) else null
 
-        val picture = MediaItem.Builder()
-            .setUri(Uri.fromFile(background))
-            .setMimeType(MimeTypes.IMAGE_PNG)
-            .setImageDurationMs(durationMs)
-            .build()
-        val video = EditedMediaItem.Builder(picture)
-            .setFrameRate(quality.fps)
-            .setEffects(Effects(listOf(), videoEffects))
-            .build()
+        val videoSequence: EditedMediaItemSequence
+        val compositionEffects = ArrayList<Effect>()
+        if (backgroundVideo == null) {
+            videoEffects += OverlayEffect(overlays)
+            shrink?.let { videoEffects += it }
+            val picture = MediaItem.Builder()
+                .setUri(Uri.fromFile(background))
+                .setMimeType(MimeTypes.IMAGE_PNG)
+                .setImageDurationMs(durationMs)
+                .build()
+            val video = EditedMediaItem.Builder(picture)
+                .setFrameRate(quality.fps)
+                .setEffects(Effects(listOf(), videoEffects))
+                .build()
+            videoSequence = EditedMediaItemSequence.withVideoFrom(listOf(video))
+        } else {
+            // Своё видео по кругу; слои — поверх всего кадра (эффекты всей сборки).
+            val clip = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(backgroundVideo)))
+                .setRemoveAudio(true)
+                .setEffects(Effects(listOf(), backgroundVideoEffects(card, quality.fps, backgroundMotion)))
+                .build()
+            videoSequence = EditedMediaItemSequence.Builder(listOf(clip)).setIsLooping(true).build()
+            compositionEffects += OverlayEffect(overlays)
+            shrink?.let { compositionEffects += it }
+        }
         val soundItem = MediaItem.Builder()
             .setUri(Uri.fromFile(audio))
             .setClippingConfiguration(
@@ -363,9 +400,13 @@ class VideoExporter(
             .setEffects(Effects(audioEffects, listOf()))
             .build()
         val composition = Composition.Builder(
-            EditedMediaItemSequence.withVideoFrom(listOf(video)),
+            videoSequence,
             EditedMediaItemSequence.withAudioFrom(listOf(sound)),
-        ).build()
+        )
+            .setEffects(Effects(listOf(), compositionEffects))
+            // Видео с телефона бывает HDR — переводим в обычные цвета, как у остального кадра.
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+            .build()
 
         coroutineScope {
             var transformer: Transformer? = null
@@ -415,6 +456,35 @@ class VideoExporter(
                 poller.cancel()
             }
         }
+    }
+
+    /**
+     * Своё видео на фоне: обрезать по кадру, размыть, обесцветить и затемнить — как картинку.
+     * Сильное размытие делается на уменьшенном кадре (так в разы быстрее), потом кадр растягивается.
+     */
+    private fun backgroundVideoEffects(card: VideoCard, fps: Int, motion: Effect?): List<Effect> {
+        val effects = ArrayList<Effect>()
+        val w = card.width
+        val h = card.height
+        val sigma = card.backgroundBlurSigma
+        if (sigma >= 0.5f) {
+            val factor = maxOf(1f, sigma / BLUR_WORK_SIGMA)
+            val sw = maxOf(16, (w / factor).toInt() / 2 * 2)
+            val sh = maxOf(16, (h / factor).toInt() / 2 * 2)
+            effects += Presentation.createForWidthAndHeight(sw, sh, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+            effects += GaussianBlur(sigma / factor)
+            effects += Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_STRETCH_TO_FIT)
+        } else {
+            effects += Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+        }
+        if (card.style.has(VideoEffect.BLACK_WHITE)) effects += RgbFilter.createGrayscaleFilter()
+        val keep = 1f - card.backgroundDim
+        if (keep < 0.999f) {
+            effects += RgbAdjustment.Builder().setRedScale(keep).setGreenScale(keep).setBlueScale(keep).build()
+        }
+        motion?.let { effects += it }
+        effects += FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat())
+        return effects
     }
 
     /**
@@ -477,5 +547,8 @@ class VideoExporter(
         /** Доли общей полоски прогресса: загрузка звука и разбор громкости. */
         const val DOWNLOAD_SHARE = 0.2f
         const val ANALYSIS_SHARE = 0.15f
+
+        /** Размытие видео-фона делается на кадре, уменьшенном до такой сигмы. */
+        const val BLUR_WORK_SIGMA = 6f
     }
 }
