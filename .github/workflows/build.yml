@@ -52,24 +52,24 @@ jobs:
                           print(i['createSql'])
           PY
 
-      - name: Схема базы данных
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: db-schemas
-          path: core/data/schemas
-          if-no-files-found: ignore
-
-      - name: Подготовка файла
-        run: cp app/build/outputs/apk/release/app-release.apk Music.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Music-apk
-          path: Music.apk
+      # Файлы публикуются сразу на странице Releases («Свежая сборка»), без хранилища
+      # артефактов GitHub — у него маленький лимит места.
+      - name: Публикация APK на странице Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Music.apk
+          gh release delete latest-build --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create latest-build Music.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Свежая сборка (№${GITHUB_RUN_NUMBER})" \
+            --notes "Ветка: ${GITHUB_REF_NAME}. Коммит: ${GITHUB_SHA::7}. Телефон: Music.apk. Компьютер (Windows): Music-PC-Setup.msi — установщик, или Music-PC.zip — распакуйте и запустите Music.exe (появятся через несколько минут после APK)."
 
   # Версия для ПК (Windows): собирается на Windows, рядом кладётся ffmpeg (им плеер разбирает звук).
   desktop:
+    needs: build
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -115,36 +115,8 @@ jobs:
           if ($msi) { Copy-Item $msi.FullName Music-PC-Setup.msi }
           Get-ChildItem Music-PC*
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Music-PC
-          path: Music-PC*
-          if-no-files-found: error
-
-  # Свежая сборка всегда лежит на странице Releases под именем «Свежая сборка» —
-  # оттуда удобно скачать APK на телефон и программу для ПК.
-  release:
-    needs: [build, desktop]
-    if: always() && needs.build.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Публикация на странице Releases
+      - name: Публикация версии для ПК на странице Releases
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          ls -la dist
-          FILES="dist/Music.apk"
-          [ -f dist/Music-PC.zip ] && FILES="$FILES dist/Music-PC.zip"
-          [ -f dist/Music-PC-Setup.msi ] && FILES="$FILES dist/Music-PC-Setup.msi"
-          gh release delete latest-build --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-          gh release create latest-build $FILES \
-            --repo "$GITHUB_REPOSITORY" \
-            --prerelease \
-            --target "$GITHUB_SHA" \
-            --title "Свежая сборка (№${GITHUB_RUN_NUMBER})" \
-            --notes "Ветка: ${GITHUB_REF_NAME}. Коммит: ${GITHUB_SHA::7}. Телефон: Music.apk. Компьютер (Windows): Music-PC-Setup.msi — установщик, или Music-PC.zip — распакуйте и запустите Music.exe."
+        run: gh release upload latest-build Music-PC* --repo "$GITHUB_REPOSITORY" --clobber
