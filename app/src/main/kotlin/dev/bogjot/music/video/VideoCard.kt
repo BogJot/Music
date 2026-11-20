@@ -287,7 +287,8 @@ class VideoCard(
             BackgroundKind.CUSTOM -> {
                 val image = customBackground ?: artwork
                 if (image != null) {
-                    drawPicture(canvas, image, frameCrop(image, squareFirst = image === artwork), paint)
+                    val own = image === customBackground
+                    drawPicture(canvas, image, frameCrop(image, squareFirst = !own, edges = own), paint)
                 } else {
                     drawGradient(canvas, paint)
                 }
@@ -1670,9 +1671,23 @@ class VideoCard(
         return Rect(x, y, x + side, y + side)
     }
 
+    /** Своя картинка без срезанных краёв ([VideoStyle.crop]). */
+    private fun edgeRect(w: Int, h: Int): Rect {
+        val c = style.crop.safe()
+        val left = (w * c.left).roundToInt()
+        val top = (h * c.top).roundToInt()
+        val right = (w * (1f - c.right)).roundToInt().coerceAtLeast(left + 1)
+        val bottom = (h * (1f - c.bottom)).roundToInt().coerceAtLeast(top + 1)
+        return Rect(left, top, right, bottom)
+    }
+
     /** Часть картинки с пропорциями кадра (из середины; [squareFirst] — сначала квадрат, как у обложки). */
-    private fun frameCrop(image: Bitmap, squareFirst: Boolean): Rect {
-        val base = if (squareFirst) centerCrop(image) else Rect(0, 0, image.width, image.height)
+    private fun frameCrop(image: Bitmap, squareFirst: Boolean, edges: Boolean = false): Rect {
+        val base = when {
+            squareFirst -> centerCrop(image)
+            edges -> edgeRect(image.width, image.height)
+            else -> Rect(0, 0, image.width, image.height)
+        }
         val frameRatio = width.toFloat() / height
         val ratio = base.width().toFloat() / base.height()
         return if (ratio > frameRatio) {

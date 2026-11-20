@@ -85,6 +85,7 @@ import dev.bogjot.music.video.VideoTrim
 import dev.bogjot.music.video.PulseSource
 import dev.bogjot.music.video.DrawingPainter
 import dev.bogjot.music.video.BackgroundKind
+import dev.bogjot.music.video.EdgeCrop
 import dev.bogjot.music.video.BarsColor
 import dev.bogjot.music.video.BarsStyle
 import dev.bogjot.music.video.CoverShape
@@ -408,6 +409,28 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             }
                             else -> Unit
                         }
+                        if (style.background == BackgroundKind.VIDEO || style.background == BackgroundKind.CUSTOM) {
+                            val crop = style.crop
+                            val what = if (style.background == BackgroundKind.VIDEO) "видео" else "картинки"
+                            Group(
+                                "Обрезать края",
+                                hint = "Срежьте лишнее с краёв $what (чёрные полосы, надписи) — оставшаяся часть растянется на весь кадр.",
+                            )
+                            fun edge(v: Float) = if (v < 0.005f) "нет" else percent(v)
+                            SliderRow("Сверху", crop.top, edge(crop.top), range = 0f..EdgeCrop.MAX) {
+                                style = style.copy(crop = crop.copy(top = it).safe())
+                            }
+                            SliderRow("Снизу", crop.bottom, edge(crop.bottom), range = 0f..EdgeCrop.MAX) {
+                                style = style.copy(crop = crop.copy(bottom = it).safe())
+                            }
+                            SliderRow("Слева", crop.left, edge(crop.left), range = 0f..EdgeCrop.MAX) {
+                                style = style.copy(crop = crop.copy(left = it).safe())
+                            }
+                            SliderRow("Справа", crop.right, edge(crop.right), range = 0f..EdgeCrop.MAX) {
+                                style = style.copy(crop = crop.copy(right = it).safe())
+                            }
+                            if (!crop.isEmpty) ResetButton("Не обрезать") { style = style.copy(crop = EdgeCrop()) }
+                        }
                         if (style.background.isImage) {
                             SliderRow(
                                 "Размытие",
@@ -447,6 +470,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 background = defaults.background,
                                 blur = defaults.blur,
                                 dim = defaults.dim,
+                                crop = defaults.crop,
                                 backgroundColor = defaults.backgroundColor,
                                 gradientFrom = defaults.gradientFrom,
                                 gradientTo = defaults.gradientTo,
@@ -1121,6 +1145,7 @@ private data class BackgroundKey(
     val gradient: Triple<Int, Int, GradientDirection>,
     val drawing: Drawing,
     val drawingBlur: Float,
+    val crop: dev.bogjot.music.video.EdgeCrop,
     val artwork: Bitmap?,
     val custom: Bitmap?,
 )
@@ -1169,7 +1194,7 @@ private fun buildScene(
     val backgroundKey = BackgroundKey(
         style.format, style.background, style.blur, style.dim, style.has(VideoEffect.BLACK_WHITE),
         style.backgroundColor, Triple(style.gradientFrom, style.gradientTo, style.gradientDirection),
-        style.drawing, style.drawingBlur, artwork, custom,
+        style.drawing, style.drawingBlur, style.crop, artwork, custom,
     )
     val background = if (previous != null && previous.backgroundKey == backgroundKey) {
         previous.background
@@ -1246,6 +1271,7 @@ private fun LivePreview(
                     dim = card.backgroundDim,
                     grayscale = card.style.has(VideoEffect.BLACK_WHITE),
                     scale = { card.backgroundScale(timeUs()) },
+                    crop = card.style.crop,
                     modifier = canvasModifier.clip(RoundedCornerShape(10.dp)),
                 )
             }

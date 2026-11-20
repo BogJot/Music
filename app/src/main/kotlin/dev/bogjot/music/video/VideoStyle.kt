@@ -227,6 +227,36 @@ data class ParticleSettings(
 }
 
 /** Все настройки видео. По умолчанию — размытая обложка и белые столбики. */
+/**
+ * Сколько срезать с каждого края своего видео или картинки (доля стороны, 0 — ничего, до [MAX]).
+ * Оставшаяся часть растягивается на весь кадр.
+ */
+data class EdgeCrop(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+) {
+    val isEmpty: Boolean get() = left <= 0f && top <= 0f && right <= 0f && bottom <= 0f
+
+    /** Доли с проверкой: с двух противоположных краёв вместе — не больше [MAX_TOTAL]. */
+    fun safe(): EdgeCrop {
+        fun c(v: Float) = v.coerceIn(0f, MAX)
+        var l = c(left)
+        var r = c(right)
+        var t = c(top)
+        var b = c(bottom)
+        if (l + r > MAX_TOTAL) { val k = MAX_TOTAL / (l + r); l *= k; r *= k }
+        if (t + b > MAX_TOTAL) { val k = MAX_TOTAL / (t + b); t *= k; b *= k }
+        return EdgeCrop(l, t, r, b)
+    }
+
+    companion object {
+        const val MAX = 0.45f
+        const val MAX_TOTAL = 0.8f
+    }
+}
+
 data class VideoStyle(
     val format: VideoFormat = VideoFormat.VERTICAL,
     val background: BackgroundKind = BackgroundKind.COVER,
@@ -234,6 +264,8 @@ data class VideoStyle(
     val blur: Float = 0.6f,
     /** Затемнение фона-картинки: 0 — как есть, 1 — почти чёрная. */
     val dim: Float = 0.5f,
+    /** Обрезка краёв своего видео или своей картинки на фоне. */
+    val crop: EdgeCrop = EdgeCrop(),
     /** Цвет фона «Цвет». */
     val backgroundColor: Int = 0xFF1E1B4B.toInt(),
     /** Цвета и направление фона «Градиент». */
@@ -358,6 +390,12 @@ class VideoStyleStore(private val context: Context) {
             background = enumOr(storedBackground, d.background),
             blur = if (oldSharpCover) 0f else prefs.float("blur", d.blur),
             dim = prefs.float("dim", d.dim),
+            crop = EdgeCrop(
+                left = prefs.float("crop_left", 0f),
+                top = prefs.float("crop_top", 0f),
+                right = prefs.float("crop_right", 0f),
+                bottom = prefs.float("crop_bottom", 0f),
+            ),
             backgroundColor = prefs.getInt("background_color", d.backgroundColor),
             gradientFrom = prefs.getInt("gradient_from", d.gradientFrom),
             gradientTo = prefs.getInt("gradient_to", d.gradientTo),
@@ -450,6 +488,10 @@ class VideoStyleStore(private val context: Context) {
             .putString("background", style.background.name)
             .putFloat("blur", style.blur)
             .putFloat("dim", style.dim)
+            .putFloat("crop_left", style.crop.left)
+            .putFloat("crop_top", style.crop.top)
+            .putFloat("crop_right", style.crop.right)
+            .putFloat("crop_bottom", style.crop.bottom)
             .putInt("background_color", style.backgroundColor)
             .putInt("gradient_from", style.gradientFrom)
             .putInt("gradient_to", style.gradientTo)

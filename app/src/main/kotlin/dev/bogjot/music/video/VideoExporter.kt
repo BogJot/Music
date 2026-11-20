@@ -21,6 +21,7 @@ import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.GaussianBlur
+import androidx.media3.effect.Crop
 import androidx.media3.common.Effect
 import androidx.media3.common.OverlaySettings
 import androidx.media3.effect.StaticOverlaySettings
@@ -466,6 +467,11 @@ class VideoExporter(
         val effects = ArrayList<Effect>()
         val w = card.width
         val h = card.height
+        // Срезанные края: остаётся середина, она и заполняет кадр.
+        val c = card.style.crop.safe()
+        if (!c.isEmpty) {
+            effects += Crop(-1f + 2f * c.left, 1f - 2f * c.right, -1f + 2f * c.bottom, 1f - 2f * c.top)
+        }
         val sigma = card.backgroundBlurSigma
         if (sigma >= 0.5f) {
             val factor = maxOf(1f, sigma / BLUR_WORK_SIGMA)

@@ -39,8 +39,11 @@ fun BackgroundVideoView(
     dim: Float,
     grayscale: Boolean,
     scale: () -> Float,
+    crop: dev.bogjot.music.video.EdgeCrop,
     modifier: Modifier = Modifier,
 ) {
+    val edges = crop.safe()
+    val currentCrop = androidx.compose.runtime.rememberUpdatedState(edges)
     val context = LocalContext.current
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -83,18 +86,33 @@ fun BackgroundVideoView(
                         val vw = view.width.toFloat()
                         val vh = view.height.toFloat()
                         if (vw <= 0f || vh <= 0f || size.width <= 0 || size.height <= 0) return
-                        // Как в готовом видео: заполнить кадр целиком, лишнее обрезать.
-                        val videoRatio = size.width * size.pixelWidthHeightRatio / size.height
-                        val viewRatio = vw / vh
-                        val sx = if (videoRatio > viewRatio) videoRatio / viewRatio else 1f
-                        val sy = if (videoRatio > viewRatio) 1f else viewRatio / videoRatio
-                        view.setTransform(Matrix().apply { setScale(sx, sy, vw / 2f, vh / 2f) })
+                        // Как в готовом видео: срезать края, оставшееся — заполнить кадр, лишнее обрезать.
+                        val c = currentCrop.value
+                        val w = size.width * size.pixelWidthHeightRatio
+                        val h = size.height.toFloat()
+                        val cw = w * (1f - c.left - c.right)
+                        val ch = h * (1f - c.top - c.bottom)
+                        val s = maxOf(vw / cw, vh / ch)
+                        val cx = w * (c.left + (1f - c.left - c.right) / 2f)
+                        val cy = h * (c.top + (1f - c.top - c.bottom) / 2f)
+                        // TextureView сам растягивает видео на весь вид; поправляем это растяжение.
+                        view.setTransform(
+                            Matrix().apply {
+                                setScale(w * s / vw, h * s / vh)
+                                postTranslate(vw / 2f - cx * s, vh / 2f - cy * s)
+                            },
+                        )
                     }
+                    view.tag = { fit(player.videoSize) }
                     player.addListener(object : Player.Listener {
                         override fun onVideoSizeChanged(videoSize: VideoSize) = fit(videoSize)
                     })
                     view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit(player.videoSize) }
                 }
+            },
+            update = { view ->
+                @Suppress("UNCHECKED_CAST")
+                (view.tag as? () -> Unit)?.invoke()
             },
             modifier = Modifier
                 .fillMaxSize()
