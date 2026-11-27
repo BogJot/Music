@@ -45,6 +45,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.bogjot.music.domain.Karaoke
 import dev.bogjot.music.domain.KaraokeLine
+import dev.bogjot.music.domain.Syllables
 
 /** Если у строки нет следующей — сколько длится её «отрезок» для прослушивания и ползунка. */
 private const val LAST_LINE_MS = 8_000L
@@ -80,9 +81,11 @@ fun LyricsEditor(
     // «Слова под музыку»: какую строку и какое слово отмечаем, скорость песни.
     var wordSync by remember { mutableStateOf(false) }
     var syncLine by remember { mutableIntStateOf(0) }
-    var syncWord by remember { mutableIntStateOf(0) }
+    /** Какой кусок строки отмечаем (слог или слово — см. [bySyllables]). */
+    var syncUnit by remember { mutableIntStateOf(0) }
+    var bySyllables by remember { mutableStateOf(true) }
     var speed by remember { mutableFloatStateOf(1f) }
-    /** Слово, на котором сейчас держат кнопку (строка, слово). */
+    /** Кусок, на котором сейчас держат кнопку: строка и где он кончается (номер символа). */
     var pressed by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val current = rememberUpdatedState(lines)
     // Ушли из редактора — песня снова с обычной скоростью.
@@ -141,7 +144,7 @@ fun LyricsEditor(
         val line = wordLineFrom(from)
         if (line < 0 || songMs <= 0) return
         syncLine = line
-        syncWord = 0
+        syncUnit = 0
         wordSync = true
         syncing = false
         selected = -1
@@ -156,80 +159,85 @@ fun LyricsEditor(
         preview.setSpeed(1f)
     }
 
-    /** Нажали кнопку: текущее слово начинается сейчас. false — песня ещё не играет. */
-    fun markWordStart(): Boolean {
+    fun unitsAt(i: Int): List<SyncUnit> = syncUnits(current.value.getOrNull(i)?.text.orEmpty(), bySyllables)
+
+    /** Следующий кусок (или следующая строка); после последнего — «всё отмечено». */
+    fun advanceUnit() {
+        val units = unitsAt(syncLine)
+        if (syncUnit + 1 < units.size) {
+            syncUnit++
+        } else {
+            val next = wordLineFrom(syncLine + 1)
+            if (next >= 0) {
+                syncLine = next
+                syncUnit = 0
+            } else {
+                syncUnit = units.size // всё отмечено
+            }
+        }
+    }
+
+    /** Нажали кнопку: текущий слог (слово) начинается сейчас. false — песня ещё не играет. */
+    fun markUnitStart(): Boolean {
         val now = preview.songPositionMs() ?: return false
         val all = current.value
         val line = all.getOrNull(syncLine) ?: return false
-        val words = Karaoke.words(line.text)
-        if (syncWord !in words.indices) return false
-        // Новое нажатие заменяет прежние отметки слова (и «допето» тоже).
-        var updated = line.withMark(syncWord, line.mark(syncWord).copy(startMs = now, endMs = null))
-        if (syncWord == 0) {
+        val unit = syncUnits(line.text, bySyllables).getOrNull(syncUnit) ?: return false
+        // С первого слога слово отмечается заново — прежнее время его слогов убирается.
+        var updated = if (unit.firstOfWord) line.withoutTiming(unit.word) else line
+        updated = updated.withKey(unit.range.first, now)
+        if (syncUnit == 0) {
             // Строка появляется не позже своего первого слова (но не раньше предыдущей строки).
             val previous = (syncLine - 1 downTo 0).firstNotNullOfOrNull { all[it].timeMs } ?: 0L
             val time = line.timeMs
             if (time == null || now < time) updated = updated.copy(timeMs = maxOf(now, previous))
         }
         onChange(all.toMutableList().also { it[syncLine] = updated })
-        pressed = syncLine to syncWord
-        if (syncWord + 1 < words.size) {
-            syncWord++
-        } else {
-            val next = wordLineFrom(syncLine + 1)
-            if (next >= 0) {
-                syncLine = next
-                syncWord = 0
-            } else {
-                syncWord = words.size // все слова отмечены
-            }
-        }
+        pressed = syncLine to unit.range.last + 1
+        advanceUnit()
         return true
     }
 
-    /** Отпустили кнопку: если держали долго — слово допето сейчас. */
-    fun markWordEnd(heldMs: Long) {
-        val (lineIndex, w) = pressed ?: return
+    /** Отпустили кнопку: если держали долго — слог (слово) допет сейчас, дальше закраска ждёт. */
+    fun markUnitEnd(heldMs: Long) {
+        val (lineIndex, endPos) = pressed ?: return
         pressed = null
         if (heldMs < HOLD_MS) return
         val now = preview.songPositionMs() ?: return
         val all = current.value
         val line = all.getOrNull(lineIndex) ?: return
-        val start = line.mark(w).startMs ?: return
-        if (now <= start) return
-        onChange(all.toMutableList().also { it[lineIndex] = line.withMark(w, line.mark(w).copy(endMs = now)) })
+        onChange(all.toMutableList().also { it[lineIndex] = line.withKey(endPos, now) })
     }
 
-    /** На слово назад: песня — немного раньше его начала. */
+    /** Заново с начала текущего слова (если оно только началось — с предыдущего слова). */
     fun wordBack() {
         val all = current.value
-        if (syncWord > 0) {
-            syncWord--
+        val units = unitsAt(syncLine)
+        val here = units.getOrNull(syncUnit)
+        var target = if (here != null && !here.firstOfWord) {
+            units.indexOfFirst { it.word == here.word }
         } else {
-            val prev = (syncLine - 1 downTo 0).firstOrNull { hasWords(it) } ?: return
-            syncLine = prev
-            syncWord = Karaoke.words(all[prev].text).size - 1
+            -1
         }
-        val line = all[syncLine]
-        val at = line.mark(syncWord).startMs ?: timeBefore(syncLine)
-        preview.setSpeed(speed)
-        preview.seekToSong((at - 2_000).coerceAtLeast(0))
-        if (!preview.playing) listenFrom(at)
-    }
-
-    fun skipWord() {
-        val words = Karaoke.words(current.value.getOrNull(syncLine)?.text.orEmpty())
-        if (syncWord + 1 < words.size) {
-            syncWord++
-        } else {
-            val next = wordLineFrom(syncLine + 1)
-            if (next >= 0) {
-                syncLine = next
-                syncWord = 0
+        if (target < 0) {
+            // Начало предыдущего слова (в этой строке или в предыдущей).
+            val currentWord = here?.word ?: Int.MAX_VALUE
+            val prevWord = units.lastOrNull { it.word < currentWord }?.word
+            if (prevWord != null) {
+                target = units.indexOfFirst { it.word == prevWord }
             } else {
-                syncWord = words.size
+                val prevLine = (syncLine - 1 downTo 0).firstOrNull { hasWords(it) } ?: return
+                syncLine = prevLine
+                val prevUnits = unitsAt(prevLine)
+                target = prevUnits.indexOfFirst { it.word == prevUnits.last().word }
             }
         }
+        syncUnit = target.coerceAtLeast(0)
+        val line = all[syncLine]
+        val unit = unitsAt(syncLine).getOrNull(syncUnit)
+        val at = unit?.let { u -> line.keys.filter { it.pos == u.range.first }.minOfOrNull { it.ms } } ?: timeBefore(syncLine)
+        preview.setSpeed(speed)
+        if (preview.playing) preview.seekToSong((at - 2_000).coerceAtLeast(0)) else listenFrom(at)
     }
 
     Group(
@@ -275,15 +283,16 @@ fun LyricsEditor(
         WordSyncPanel(
             lines = lines,
             line = syncLine,
-            word = syncWord,
+            unit = syncUnit,
+            bySyllables = bySyllables,
             playing = preview.playing,
             speed = speed,
-            onPress = ::markWordStart,
-            onRelease = ::markWordEnd,
+            onPress = ::markUnitStart,
+            onRelease = ::markUnitEnd,
             onBack = ::wordBack,
-            onSkip = ::skipWord,
+            onSkip = ::advanceUnit,
             onRestartLine = {
-                syncWord = 0
+                syncUnit = 0
                 val at = timeBefore(syncLine)
                 preview.setSpeed(speed)
                 if (preview.playing) preview.seekToSong((at - 2_000).coerceAtLeast(0)) else listenFrom(at)
@@ -291,6 +300,15 @@ fun LyricsEditor(
             onSpeed = {
                 speed = it
                 preview.setSpeed(it)
+            },
+            onMode = { syllables ->
+                if (syllables != bySyllables) {
+                    // Тот же момент строки: с начала текущего слова в новом делении.
+                    val word = unitsAt(syncLine).getOrNull(syncUnit)?.word
+                    bySyllables = syllables
+                    val units = syncUnits(current.value.getOrNull(syncLine)?.text.orEmpty(), syllables)
+                    syncUnit = if (word == null) units.size else units.indexOfFirst { it.word == word }.coerceAtLeast(0)
+                }
             },
             onDone = ::stopWordSync,
         )
@@ -492,7 +510,12 @@ private fun LineEditor(
 
         if (time == null) return@Column
         val starts = Karaoke.wordStarts(line, nextLineMs)
-        val at = mark.startMs ?: starts.getOrElse(word) { time }
+        val at = starts.getOrElse(word) { mark.startMs ?: time }
+        val wordStart = words[word].first
+
+        /** Своё начало слова: заменяет отмеченное под музыку время начала. */
+        fun setStart(ms: Long): KaraokeLine =
+            line.copy(keys = line.keys.filter { it.pos != wordStart }).withMark(word, mark.copy(startMs = ms))
         Text(
             "Когда закраска доходит до слова",
             style = MaterialTheme.typography.titleSmall,
@@ -514,18 +537,25 @@ private fun LineEditor(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                formatPrecise(at) + if (mark.startMs == null) " (само)" else "",
+                formatPrecise(at) + if (mark.startMs == null && !line.hasKeysIn(word)) " (само)" else "",
                 color = Color.White,
                 modifier = Modifier.weight(1f),
             )
-            Pill("−0,1") { onLine(line.withMark(word, mark.copy(startMs = (at - 100).coerceIn(time, endMs)))) }
-            Pill("+0,1") { onLine(line.withMark(word, mark.copy(startMs = (at + 100).coerceIn(time, endMs)))) }
-            if (mark.startMs != null) Pill("Само") { onLine(line.withMark(word, mark.copy(startMs = null))) }
+            Pill("−0,1") { onLine(setStart((at - 100).coerceIn(time, endMs))) }
+            Pill("+0,1") { onLine(setStart((at + 100).coerceIn(time, endMs))) }
+            if (mark.startMs != null || line.hasKeysIn(word)) Pill("Само") { onLine(line.withoutTiming(word)) }
+        }
+        if (line.hasKeysIn(word)) {
+            Text(
+                "Время слогов этого слова отмечено под музыку («🎤 Слова под музыку»). «Само» — убрать его.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppColors.TextSecondary,
+            )
         }
         if (endMs > time) {
             Slider(
                 value = at.coerceIn(time, endMs).toFloat(),
-                onValueChange = { onLine(line.withMark(word, mark.copy(startMs = it.toLong()))) },
+                onValueChange = { onLine(setStart(it.toLong())) },
                 valueRange = time.toFloat()..endMs.toFloat(),
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
@@ -551,15 +581,31 @@ private fun LineEditor(
 /** Сколько нужно держать кнопку, чтобы отметить, когда слово допето (иначе — просто нажатие). */
 private const val HOLD_MS = 350L
 
+/** Кусок строки для отметки под музыку: слог или слово [word] (символы [range] строки). */
+internal class SyncUnit(val word: Int, val range: IntRange, val firstOfWord: Boolean)
+
+/** Слоги (или слова) строки по порядку. */
+internal fun syncUnits(text: String, bySyllables: Boolean): List<SyncUnit> =
+    Karaoke.words(text).flatMapIndexed { w, r ->
+        val parts = if (bySyllables) Syllables.split(text.substring(r)) else emptyList()
+        if (parts.size <= 1) {
+            listOf(SyncUnit(w, r, true))
+        } else {
+            parts.mapIndexed { k, part -> SyncUnit(w, (r.first + part.first)..(r.first + part.last), k == 0) }
+        }
+    }
+
 /**
  * «Слова под музыку»: песня играет (можно медленнее), а вы нажимаете кнопку, когда начинается
- * каждое слово. Долгое слово — держите кнопку, пока его поют, и отпустите, когда оно кончится.
+ * каждый слог (или слово). Долгий слог — держите кнопку, пока его поют, и отпустите, когда он
+ * кончится: закраска на нём пойдёт медленно — по гласной — и дальше подождёт следующий.
  */
 @Composable
 private fun WordSyncPanel(
     lines: List<KaraokeLine>,
     line: Int,
-    word: Int,
+    unit: Int,
+    bySyllables: Boolean,
     playing: Boolean,
     speed: Float,
     onPress: () -> Boolean,
@@ -568,11 +614,13 @@ private fun WordSyncPanel(
     onSkip: () -> Unit,
     onRestartLine: () -> Unit,
     onSpeed: (Float) -> Unit,
+    onMode: (bySyllables: Boolean) -> Unit,
     onDone: () -> Unit,
 ) {
     val current = lines.getOrNull(line)
-    val words = current?.let { Karaoke.words(it.text) }.orEmpty()
-    val finished = word >= words.size
+    val units = current?.let { syncUnits(it.text, bySyllables) }.orEmpty()
+    val finished = unit >= units.size
+    val what = if (bySyllables) "слог" else "слово"
     Column(
         Modifier
             .fillMaxWidth()
@@ -582,9 +630,9 @@ private fun WordSyncPanel(
             .padding(14.dp),
     ) {
         Text(
-            "Песня играет. Нажимайте кнопку, когда начинается каждое слово. Если слово тянут долго — " +
-                "держите кнопку, пока его поют, и отпустите, когда оно кончится. Закраска пойдёт точно так же. " +
-                "Если не успеваете — включите медленнее.",
+            "Песня играет. Нажимайте кнопку, когда начинается каждый $what. Если $what тянут долго — держите " +
+                "кнопку, пока его поют, и отпустите, когда он кончится: закраска пойдёт так же. " +
+                "Не успеваете — включите медленнее.",
             style = MaterialTheme.typography.bodySmall,
             color = AppColors.TextSecondary,
         )
@@ -595,28 +643,35 @@ private fun WordSyncPanel(
                 .padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf(0.5f to "Медленно ×0,5", 0.75f to "×0,75", 1f to "Обычно").forEach { (v, title) ->
+            Pill("По слогам", selected = bySyllables) { onMode(true) }
+            Pill("По словам", selected = !bySyllables) { onMode(false) }
+            listOf(0.5f to "×0,5", 0.75f to "×0,75", 1f to "×1").forEach { (v, title) ->
                 Pill(title, selected = speed == v) { onSpeed(v) }
             }
         }
         if (current != null) {
             Text(
-                "Строка ${line + 1} из ${lines.size}" + if (!finished) " · слово ${word + 1} из ${words.size}" else "",
+                "Строка ${line + 1} из ${lines.size}",
                 color = AppColors.TextSecondary,
                 modifier = Modifier.padding(top = 8.dp),
             )
             Text(
                 buildAnnotatedString {
                     var pos = 0
-                    words.forEachIndexed { w, range ->
-                        append(current.text.substring(pos, range.first))
+                    units.forEachIndexed { k, u ->
+                        if (k > 0 && units[k - 1].word == u.word) {
+                            // Граница слогов внутри слова.
+                            withStyle(SpanStyle(color = AppColors.TextSecondary)) { append("·") }
+                        } else {
+                            append(current.text.substring(pos, u.range.first))
+                        }
                         val style = when {
-                            w < word -> SpanStyle(color = Color.White)
-                            w == word -> SpanStyle(color = Color.Black, background = Color(0xFFFACC15))
+                            k < unit -> SpanStyle(color = Color.White)
+                            k == unit -> SpanStyle(color = Color.Black, background = Color(0xFFFACC15))
                             else -> SpanStyle(color = AppColors.TextSecondary)
                         }
-                        withStyle(style) { append(current.text.substring(range)) }
-                        pos = range.last + 1
+                        withStyle(style) { append(current.text.substring(u.range)) }
+                        pos = u.range.last + 1
                     }
                     append(current.text.substring(pos))
                 },
@@ -658,9 +713,9 @@ private fun WordSyncPanel(
             contentAlignment = Alignment.Center,
         ) {
             val label = when {
-                finished -> "Все слова отмечены"
+                finished -> "Всё отмечено"
                 !playing -> "Включаю песню…"
-                else -> "«${current!!.text.substring(words[word])}»\nнажмите, когда начнут петь"
+                else -> "«${current!!.text.substring(units[unit].range)}»\nнажмите, когда начнут петь"
             }
             Text(
                 label,
@@ -676,9 +731,9 @@ private fun WordSyncPanel(
                 .padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Pill("← Слово назад", onClick = onBack)
+            Pill("← Слово заново", onClick = onBack)
             Pill("Строку заново", onClick = onRestartLine)
-            Pill("Пропустить слово", onClick = onSkip)
+            Pill("Пропустить", onClick = onSkip)
             Pill("Готово", selected = true, onClick = onDone)
         }
     }

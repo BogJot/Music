@@ -31,7 +31,7 @@ import dev.bogjot.music.domain.ParticleField
 import dev.bogjot.music.domain.ParticleKind
 import dev.bogjot.music.domain.Karaoke
 import dev.bogjot.music.domain.KaraokeLine
-import dev.bogjot.music.domain.WordTimes
+import dev.bogjot.music.domain.LineTiming
 import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.exp
@@ -1299,12 +1299,13 @@ class VideoCard(
 
     /** Слова строк (диапазоны символов в показываемом тексте) и когда до них доходит закраска. */
     private val lyricWordRanges = HashMap<Int, List<IntRange>>()
-    private val lyricWordTimes = HashMap<Int, WordTimes>()
+    private val lyricTimings = HashMap<Int, LineTiming>()
 
     private fun wordRanges(i: Int): List<IntRange> = lyricWordRanges.getOrPut(i) { Karaoke.words(lyricText(i)) }
 
-    private fun wordTimes(i: Int): WordTimes =
-        lyricWordTimes.getOrPut(i) { Karaoke.wordTimes(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs) }
+    /** Закраска строки [i] во времени — до какой буквы она дошла (по слогам и отметкам). */
+    private fun lineTiming(i: Int): LineTiming =
+        lyricTimings.getOrPut(i) { Karaoke.lineTiming(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs) }
 
     /** Какую строку рисуем: ещё не спетую, уже спетую или текущую. */
     private enum class Sung { NOT_YET, DONE, NOW }
@@ -1494,7 +1495,12 @@ class VideoCard(
         if (karaoke && sung == Sung.NOT_YET) return
         val text = lyricText(line)
         val words = wordRanges(line)
-        val times = if (karaoke && sung == Sung.NOW) wordTimes(line) else null
+        // Текущая строка: насколько закрашено каждое слово сейчас.
+        val fractions = if (karaoke && sung == Sung.NOW) {
+            Karaoke.wordFractions(lyricLines[line].text, lineTiming(line).positionAt(ms))
+        } else {
+            null
+        }
         val baseAlpha = inkAlpha
         for ((w, range) in words.withIndex()) {
             val own = marks[w]?.color
@@ -1505,7 +1511,7 @@ class VideoCard(
                 fraction = when (sung) {
                     Sung.DONE -> 1f
                     Sung.NOT_YET -> 0f
-                    Sung.NOW -> times?.let { Karaoke.progress(it, w, ms) } ?: 1f
+                    Sung.NOW -> fractions?.getOrNull(w) ?: 1f
                 }
             } else {
                 color = own ?: continue

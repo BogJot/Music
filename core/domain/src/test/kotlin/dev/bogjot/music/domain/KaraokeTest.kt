@@ -124,6 +124,71 @@ class KaraokeTest {
         assertTrue(t.ends[0] <= t.starts[1])
     }
 
+    private fun parts(word: String) = Syllables.split(word).map { word.substring(it) }
+
+    @Test
+    fun splitsSyllables() {
+        assertEquals(listOf("come", "back"), parts("comeback"))
+        assertEquals(listOf("lone", "ly"), parts("lonely"))
+        assertEquals(listOf("some", "thing"), parts("something"))
+        assertEquals(listOf("re", "mem", "ber"), parts("remember"))
+        assertEquals(listOf("lit", "tle"), parts("little"))
+        assertEquals(listOf("mon", "ster"), parts("monster"))
+        assertEquals(listOf("sing", "er"), parts("singer"))
+        assertEquals(listOf("ма", "ма"), parts("мама"))
+        assertEquals(listOf("семь", "я"), parts("семья"))
+        assertEquals(3, Syllables.count("together"))
+        assertEquals(3, Syllables.count("forever"))
+        assertEquals(3, Syllables.count("здравствуйте"))
+        assertEquals(1, Syllables.count("comes"))
+        assertEquals(1, Syllables.count("loved"))
+        assertEquals(2, Syllables.count("places"))
+        assertEquals(2, Syllables.count("wanted"))
+        assertEquals(1, Syllables.count("you"))
+        assertEquals(2, Syllables.count("beyond"))
+        assertEquals(1, Syllables.count("can't"))
+        assertEquals(1, Syllables.count("strife?"))
+    }
+
+    @Test
+    fun heldSyllableFillsSlowlyOnItsVowel() {
+        // «back» тянут 2 секунды: «b» проходит быстро, почти всё время — на «a», «ck» — в конце.
+        val line = KaraokeLine(0, "comeback").withKey(4, 1_000).withKey(8, 3_000)
+        val timing = Karaoke.lineTiming(line, nextMs = 5_000)
+        val middle = timing.positionAt(2_000)
+        assertTrue("$middle", middle > 5f && middle < 6f)
+        assertTrue(timing.positionAt(1_100) > 5f)
+        assertTrue(timing.positionAt(2_900) >= 6f)
+        assertEquals(8f, timing.positionAt(3_000), 1e-4f)
+        assertEquals(1_000L, timing.timeAt(4f))
+    }
+
+    @Test
+    fun keysAtTheSamePlaceHoldTheFill() {
+        // «come» допет в 1 с, «back» начинают в 2 с — между ними закраска стоит на месте.
+        val line = KaraokeLine(0, "comeback").withKey(4, 1_000).withKey(4, 2_000)
+        val timing = Karaoke.lineTiming(line, nextMs = 5_000)
+        assertEquals(4f, timing.positionAt(1_000), 1e-4f)
+        assertEquals(4f, timing.positionAt(1_500), 1e-4f)
+        assertTrue(timing.positionAt(2_300) > 4f)
+    }
+
+    @Test
+    fun fractionsFollowPosition() {
+        val f = Karaoke.wordFractions("ab cd", 3.5f)
+        assertEquals(1f, f[0], 0f)
+        assertEquals(0.25f, f[1], 1e-4f)
+    }
+
+    @Test
+    fun editingTextDropsLetterTimes() {
+        val line = KaraokeLine(0, "one two").withKey(4, 500)
+        assertEquals(1, line.withText("one two").keys.size)
+        assertEquals(0, line.withText("one too").keys.size)
+        assertEquals(0, line.withoutTiming(1).keys.size)
+        assertTrue(line.hasKeysIn(1))
+    }
+
     @Test
     fun lineWithoutTimeHasNoStarts() {
         assertEquals(0, Karaoke.wordStarts(KaraokeLine(null, "a b"), 1_000).size)

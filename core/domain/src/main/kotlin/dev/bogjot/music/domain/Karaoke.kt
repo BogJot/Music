@@ -22,24 +22,101 @@ class WordTimes(val starts: LongArray, val ends: LongArray) {
 }
 
 /**
+ * Отметка времени внутри строки: закраска доходит до символа [pos] строки (номер символа в
+ * тексте строки) в момент [ms]. Две отметки на одном месте — закраска там стоит (слог допет,
+ * следующий ещё не начали).
+ */
+data class TimeKey(val pos: Int, val ms: Long)
+
+/**
  * Строка текста песни для видео. [timeMs] — когда строка начинается в песне (null — время ещё
  * не расставлено, в видео такая строка не показывается). [marks] — отметки слов по их номеру.
+ * [keys] — время отдельных слогов и букв (отмечено под музыку или найдено по голосу).
  */
 data class KaraokeLine(
     val timeMs: Long?,
     val text: String,
     val marks: Map<Int, WordMark> = emptyMap(),
+    val keys: List<TimeKey> = emptyList(),
 ) {
-    /** Новый текст строки; отметки остаются у слов с теми же номерами. */
+    /** Новый текст строки; отметки остаются у слов с теми же номерами (время букв — нет). */
     fun withText(newText: String): KaraokeLine {
         val count = Karaoke.words(newText).size
-        return copy(text = newText, marks = marks.filterKeys { it < count })
+        return copy(
+            text = newText,
+            marks = marks.filterKeys { it < count },
+            keys = if (newText == text) keys else emptyList(),
+        )
     }
 
     fun withMark(word: Int, mark: WordMark): KaraokeLine =
         copy(marks = if (mark.isEmpty) marks - word else marks + (word to mark))
 
     fun mark(word: Int): WordMark = marks[word] ?: WordMark()
+
+    /** Есть ли у слова [word] отмеченное время слогов. */
+    fun hasKeysIn(word: Int): Boolean {
+        val range = Karaoke.words(text).getOrNull(word) ?: return false
+        return keys.any { it.pos in range.first..range.last + 1 }
+    }
+
+    /** Без отмеченного времени слова [word]: его слогов, начала и «допето». */
+    fun withoutTiming(word: Int): KaraokeLine {
+        val range = Karaoke.words(text).getOrNull(word) ?: return this
+        val mark = mark(word)
+        return copy(keys = keys.filter { it.pos !in range.first..range.last + 1 })
+            .withMark(word, mark.copy(startMs = null, endMs = null))
+    }
+
+    /** С отметкой: закраска доходит до символа [pos] в момент [ms]. */
+    fun withKey(pos: Int, ms: Long): KaraokeLine = copy(keys = keys + TimeKey(pos, ms))
+}
+
+/**
+ * Закраска строки во времени: до какого символа строки она дошла в каждый момент. Ломаная —
+ * время [ms] (не убывает) и место [pos] (номер символа, не убывает); между точками — плавно.
+ */
+class LineTiming(private val ms: LongArray, private val pos: FloatArray) {
+    val isEmpty: Boolean get() = ms.isEmpty()
+
+    /** Когда строка закрашена целиком. */
+    val endMs: Long get() = if (ms.isEmpty()) 0L else ms.last()
+
+    /** До какого места (номер символа, дробно) дошла закраска в момент [t]. */
+    fun positionAt(t: Long): Float {
+        if (ms.isEmpty()) return 0f
+        if (t < ms[0]) return pos[0]
+        if (t >= ms.last()) return pos.last()
+        // Последняя точка не позже t.
+        var lo = 0
+        var hi = ms.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (ms[mid] <= t) lo = mid else hi = mid - 1
+        }
+        val i = lo
+        val j = i + 1
+        if (j >= ms.size || ms[j] == ms[i]) return pos[i]
+        return pos[i] + (pos[j] - pos[i]) * (t - ms[i]).toFloat() / (ms[j] - ms[i]).toFloat()
+    }
+
+    /** Когда закраска доходит до места [p] (первый раз). */
+    fun timeAt(p: Float): Long {
+        if (ms.isEmpty()) return 0L
+        if (p <= pos[0]) return ms[0]
+        for (k in 1 until pos.size) {
+            if (pos[k] >= p) {
+                val dp = pos[k] - pos[k - 1]
+                if (dp <= 0f) return ms[k]
+                return ms[k - 1] + ((ms[k] - ms[k - 1]) * ((p - pos[k - 1]) / dp)).toLong()
+            }
+        }
+        return ms.last()
+    }
+
+    companion object {
+        val EMPTY = LineTiming(LongArray(0), FloatArray(0))
+    }
 }
 
 /**
@@ -66,23 +143,8 @@ object Karaoke {
         return result
     }
 
-    /** Сколько слогов в слове (группы гласных); у слова без гласных («hmm», «2») — один. */
-    fun syllables(word: String): Int {
-        val lower = word.lowercase()
-        var count = 0
-        var inVowel = false
-        var letters = 0
-        for (c in lower) {
-            if (c.isLetterOrDigit()) letters++
-            val vowel = c in VOWELS
-            if (vowel && !inVowel) count++
-            inVowel = vowel
-        }
-        // Английское немое «e» на конце («love», «believe»), но не «le» («little») и не «the».
-        val latin = lower.filter { it.isLetter() }
-        if (count > 1 && latin.endsWith("e") && !latin.endsWith("le") && latin.all { it in 'a'..'z' }) count--
-        return if (count > 0) count else if (letters > 0) 1 else 0
-    }
+    /** Сколько слогов в слове; у слова без гласных («hmm», «2») — один, без букв — ни одного. */
+    fun syllables(word: String): Int = Syllables.count(word)
 
     /** Сколько слогов в строке. */
     private fun syllablesOf(text: String): Int = words(text).sumOf { syllables(text.substring(it)) }
@@ -103,64 +165,180 @@ object Karaoke {
      */
     fun wordStarts(line: KaraokeLine, nextMs: Long?): LongArray = wordTimes(line, nextMs).starts
 
-    /**
-     * Когда каждое слово начинает и заканчивает закрашиваться. Слова с отмеченным временем —
-     * опорные точки; между ними время делится по слогам. Если у слова отмечено, когда оно
-     * допето, закраска на нём заканчивается тогда и ждёт следующего слова.
-     */
+    /** Когда каждое слово начинает и заканчивает закрашиваться (по [lineTiming]). */
     fun wordTimes(line: KaraokeLine, nextMs: Long?): WordTimes {
-        val start = line.timeMs ?: return WordTimes.EMPTY
+        val timing = lineTiming(line, nextMs)
+        if (timing.isEmpty) return WordTimes.EMPTY
         val words = words(line.text)
-        val n = words.size
-        if (n == 0) return WordTimes.EMPTY
-        val weights = FloatArray(n) { syllables(line.text.substring(words[it])) + WORD_EXTRA }
-
-        // Опорные точки: начало строки, слова с заданным временем (или концом предыдущего слова),
-        // конец закраски.
-        val anchorIndex = ArrayList<Int>()
-        val anchorTime = ArrayList<Long>()
-        anchorIndex += 0
-        anchorTime += line.mark(0).startMs ?: start
-        for (i in 1 until n) {
-            val t = line.marks[i]?.startMs ?: line.marks[i - 1]?.endMs ?: continue
-            anchorIndex += i
-            anchorTime += t
+        val starts = LongArray(words.size + 1)
+        val ends = LongArray(words.size)
+        words.forEachIndexed { w, range ->
+            starts[w] = timing.timeAt(range.first.toFloat())
+            ends[w] = timing.timeAt((range.last + 1).toFloat())
         }
-        val lastAnchor = anchorTime.last()
-        val autoEnd = start + autoDurationMs(line.text, start, nextMs)
-        // Если опорное слово позже обычного конца — оставшимся словам даём немного времени после него.
-        val tailWeight = (anchorIndex.last() until n).sumOf { weights[it].toDouble() }.toFloat()
-        val tail = lastAnchor + (tailWeight * MS_PER_SYLLABLE).toLong()
-        val lastEnd = line.marks[n - 1]?.endMs
-        val end = lastEnd ?: maxOf(autoEnd, tail)
-        anchorIndex += n
-        anchorTime += if (lastEnd != null) maxOf(lastEnd, lastAnchor) else nextMs?.let { minOf(end, maxOf(it, lastAnchor)) } ?: end
+        starts[words.size] = timing.endMs
+        return WordTimes(starts, ends)
+    }
 
-        // Время не должно идти назад, даже если отметки расставлены вразнобой.
-        for (k in 1 until anchorTime.size) {
-            if (anchorTime[k] < anchorTime[k - 1]) anchorTime[k] = anchorTime[k - 1]
+    /** Насколько закрашено каждое слово строки при закраске до места [position] (0..1). */
+    fun wordFractions(text: String, position: Float): FloatArray {
+        val words = words(text)
+        return FloatArray(words.size) { w ->
+            val r = words[w]
+            ((position - r.first) / (r.last + 1 - r.first)).coerceIn(0f, 1f)
+        }
+    }
+
+    /**
+     * Закраска строки во времени. Опорные точки — начало строки, отмеченное время слов
+     * ([KaraokeLine.marks]) и слогов/букв ([KaraokeLine.keys]), конец закраски. Между ними время
+     * делится по слогам, а внутри слога — как поют: согласные проходят быстро, а гласная тянется
+     * («come·baaack» — закраска медленно идёт по «a»).
+     */
+    fun lineTiming(line: KaraokeLine, nextMs: Long?): LineTiming {
+        val start = line.timeMs ?: return LineTiming.EMPTY
+        val text = line.text
+        val words = words(text)
+        if (words.isEmpty()) return LineTiming.EMPTY
+        val shape = Shape(text, words)
+        val first = words.first().first
+        val textEnd = words.last().last + 1
+
+        // Опорные точки.
+        val anchors = ArrayList<TimeKey>()
+        line.keys.forEach { if (it.pos in first..textEnd) anchors += it }
+        words.forEachIndexed { w, r ->
+            line.marks[w]?.startMs?.let { anchors += TimeKey(r.first, it) }
+            line.marks[w]?.endMs?.let { anchors += TimeKey(r.last + 1, it) }
+        }
+        if (anchors.none { it.pos <= first }) anchors += TimeKey(first, start)
+        anchors.sortWith(compareBy<TimeKey>({ it.pos }, { it.ms }))
+        // Время не идёт назад, даже если отметки расставлены вразнобой.
+        for (k in 1 until anchors.size) {
+            if (anchors[k].ms < anchors[k - 1].ms) anchors[k] = anchors[k].copy(ms = anchors[k - 1].ms)
+        }
+        if (anchors.last().pos < textEnd) {
+            val last = anchors.last()
+            val autoEnd = start + autoDurationMs(text, start, nextMs)
+            // Оставшимся слогам после последней отметки — немного времени после неё.
+            val tail = last.ms + (shape.weight(last.pos, textEnd) * MS_PER_SYLLABLE).toLong()
+            var end = maxOf(autoEnd, tail)
+            if (nextMs != null) end = minOf(end, maxOf(nextMs, last.ms))
+            anchors += TimeKey(textEnd, maxOf(end, last.ms))
         }
 
-        val starts = LongArray(n + 1)
-        for (a in 0 until anchorIndex.size - 1) {
-            val from = anchorIndex[a]
-            val to = anchorIndex[a + 1]
-            val t0 = anchorTime[a]
-            val t1 = anchorTime[a + 1]
-            val total = (from until to).sumOf { weights[it].toDouble() }.toFloat().coerceAtLeast(1e-3f)
-            var acc = 0f
-            for (i in from until to) {
-                starts[i] = t0 + ((t1 - t0) * (acc / total)).toLong()
-                acc += weights[i]
+        val outMs = ArrayList<Long>()
+        val outPos = ArrayList<Float>()
+        fun point(p: Int, t: Long) {
+            outMs += t
+            outPos += p.toFloat()
+        }
+        point(anchors[0].pos, anchors[0].ms)
+        for (k in 0 until anchors.size - 1) {
+            val a = anchors[k]
+            val b = anchors[k + 1]
+            if (b.pos > a.pos) shape.fill(a.pos, b.pos, a.ms, b.ms, ::point) else point(b.pos, b.ms)
+        }
+        return LineTiming(outMs.toLongArray(), outPos.toFloatArray())
+    }
+
+    /** Слоги строки: какому слогу принадлежит каждый символ и какая это часть слога. */
+    private class Shape(text: String, words: List<IntRange>) {
+        /** Номер слога символа (−1 — пробел или знак вне слов). */
+        val syllableOf = IntArray(text.length) { -1 }
+
+        /** Часть слога: 0 — согласные до гласной, 1 — гласные, 2 — после гласной. */
+        val role = IntArray(text.length)
+        val syllables = ArrayList<IntRange>()
+        val weights = ArrayList<Float>()
+
+        init {
+            for (r in words) {
+                val word = text.substring(r)
+                val vowel = Syllables.vowelMask(word)
+                Syllables.split(word).forEachIndexed { k, s ->
+                    val id = syllables.size
+                    syllables += (r.first + s.first)..(r.first + s.last)
+                    weights += 1f + if (k == 0) WORD_EXTRA else 0f
+                    val firstVowel = s.firstOrNull { vowel[it] }
+                    val lastVowel = s.lastOrNull { vowel[it] }
+                    for (i in s) {
+                        syllableOf[r.first + i] = id
+                        role[r.first + i] = when {
+                            firstVowel == null -> 1
+                            i < firstVowel -> 0
+                            i > lastVowel!! -> 2
+                            else -> 1
+                        }
+                    }
+                }
             }
         }
-        starts[n] = anchorTime.last()
-        // Конец слова: отмеченный (но не позже начала следующего) или начало следующего.
-        val ends = LongArray(n) { i ->
-            val next = starts[i + 1]
-            (line.marks[i]?.endMs ?: next).coerceIn(starts[i], maxOf(starts[i], next))
+
+        /** Сколько «слогов» (с учётом частей слогов) в символах [from, to). */
+        fun weight(from: Int, to: Int): Float {
+            var total = 0f
+            for (id in syllables.indices) {
+                val s = syllables[id]
+                val inside = minOf(to, s.last + 1) - maxOf(from, s.first)
+                if (inside > 0) total += weights[id] * inside / (s.last - s.first + 1)
+            }
+            return total
         }
-        return WordTimes(starts, ends)
+
+        /** Точки закраски для символов [from, to) за время [t0, t1]. */
+        fun fill(from: Int, to: Int, t0: Long, t1: Long, point: (Int, Long) -> Unit) {
+            val total = weight(from, to)
+            val span = (t1 - t0).toFloat()
+            val duration = FloatArray(to - from)
+            if (total <= 0f) {
+                // Только пробелы и знаки — время делится поровну.
+                for (i in duration.indices) duration[i] = span / duration.size
+            } else {
+                var c = from
+                while (c < to) {
+                    val id = syllableOf[c]
+                    if (id < 0) {
+                        c++
+                        continue
+                    }
+                    // Часть слога в этом отрезке.
+                    var e = c
+                    while (e < to && syllableOf[e] == id) e++
+                    val s = syllables[id]
+                    val time = span * (weights[id] * (e - c) / (s.last - s.first + 1)) / total
+                    var onset = 0
+                    var nucleus = 0
+                    var coda = 0
+                    for (i in c until e) when (role[i]) {
+                        0 -> onset++
+                        1 -> nucleus++
+                        else -> coda++
+                    }
+                    if (nucleus == 0) {
+                        for (i in c until e) duration[i - from] = time / (e - c)
+                    } else {
+                        // Согласные — быстро (но не больше четверти слога), остальное — гласным.
+                        val onsetEach = if (onset > 0) minOf(CONSONANT_MS, time * 0.25f / onset) else 0f
+                        val codaEach = if (coda > 0) minOf(CONSONANT_MS, time * 0.25f / coda) else 0f
+                        val nucleusEach = (time - onsetEach * onset - codaEach * coda) / nucleus
+                        for (i in c until e) {
+                            duration[i - from] = when (role[i]) {
+                                0 -> onsetEach
+                                1 -> nucleusEach
+                                else -> codaEach
+                            }
+                        }
+                    }
+                    c = e
+                }
+            }
+            var acc = 0f
+            for (i in duration.indices) {
+                acc += duration[i]
+                point(from + i + 1, if (i == duration.lastIndex) t1 else t0 + acc.toLong().coerceAtMost(t1 - t0))
+            }
+        }
     }
 
     /** Насколько закрашено слово [word] в момент [timeMs]: 0 — ещё нет, 1 — целиком. */
@@ -187,8 +365,8 @@ object Karaoke {
         }
     }
 
-    /** Гласные (латиница с ударениями и кириллица) — по ним считаются слоги. */
-    private const val VOWELS = "aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýÿœаеёиоуыэюяіїєў"
+    /** Сколько примерно звучит согласная, когда слог тянут (остальное время — гласной). */
+    private const val CONSONANT_MS = 70f
 
     /** Примерно столько поётся один слог, если время слов не задано. */
     private const val MS_PER_SYLLABLE = 320L

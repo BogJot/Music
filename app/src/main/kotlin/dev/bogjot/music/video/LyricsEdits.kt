@@ -2,6 +2,7 @@ package dev.bogjot.music.video
 
 import android.content.Context
 import dev.bogjot.music.domain.KaraokeLine
+import dev.bogjot.music.domain.TimeKey
 import dev.bogjot.music.domain.WordMark
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,7 +10,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Свой текст песни для видео: исправленные строки, время, цвета и время закраски слов.
+ * Свой текст песни для видео: исправленные строки, время, цвета и время закраски слов и слогов.
  * Хранится отдельно для каждой песни — в следующий раз видео из неё будет с тем же текстом.
  */
 class LyricsEdits(context: Context) {
@@ -32,10 +33,18 @@ class LyricsEdits(context: Context) {
                     if (!mark.isEmpty) marks[m.getInt("word")] = mark
                 }
             }
+            val keys = ArrayList<TimeKey>()
+            o.optJSONArray("keys")?.let { array ->
+                for (k in 0 until array.length()) {
+                    val pair = array.getJSONArray(k)
+                    keys += TimeKey(pair.getInt(0), pair.getLong(1))
+                }
+            }
             KaraokeLine(
                 timeMs = if (o.has("time")) o.getLong("time") else null,
                 text = o.optString("text"),
                 marks = marks,
+                keys = keys,
             )
         }
     }.getOrNull()
@@ -56,6 +65,11 @@ class LyricsEdits(context: Context) {
                     marks.put(m)
                 }
                 o.put("marks", marks)
+            }
+            if (line.keys.isNotEmpty()) {
+                val keys = JSONArray()
+                line.keys.forEach { keys.put(JSONArray().put(it.pos).put(it.ms)) }
+                o.put("keys", keys)
             }
             array.put(o)
         }
