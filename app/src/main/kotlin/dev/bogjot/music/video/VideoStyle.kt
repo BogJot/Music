@@ -31,6 +31,7 @@ enum class BackgroundKind(val title: String) {
     COLOR("Цвет"),
     CUSTOM_GRADIENT("Градиент"),
     GRADIENT("Цвета обложки"),
+    FLOW("Переливы обложки"),
     BLACK("Без фона"),
     ;
 
@@ -129,6 +130,7 @@ enum class CoverShape(val title: String) {
 enum class CoverLayout(val title: String) {
     CENTER("По центру"),
     SIDE("Слева, половинка"),
+    LEFT("Слева целиком"),
 }
 
 /** Шрифт текста песни (шрифты, которые есть в любом Android). */
@@ -176,6 +178,15 @@ data class LyricsSettings(
     val fill: Boolean = false,
     /** Цвет закраски (у слова может быть свой). */
     val fillColor: Int = 0xFFFACC15.toInt(),
+    /**
+     * Строки «потоком» (как в Apple Music): все одного размера, текущая — выше середины, спетые —
+     * светлее, следующие — бледнее и чуть размыты, строки плавно прокручиваются, края колонки тают.
+     */
+    val flow: Boolean = false,
+    /** Мягкий край закраски (слово заливается с размытой границей). */
+    val softFill: Boolean = false,
+    /** Три точки в паузах без слов (загораются по очереди). */
+    val dots: Boolean = false,
 )
 
 /** Дополнительные эффекты (можно несколько). Всё плавное — без вспышек и тряски. */
@@ -266,6 +277,11 @@ data class VideoStyle(
     val dim: Float = 0.5f,
     /** Обрезка краёв своего видео или своей картинки на фоне. */
     val crop: EdgeCrop = EdgeCrop(),
+    /**
+     * «Карточка в середине» (для 9:16 и 1:1): кадр собирается как горизонтальная карточка 16:9 посередине,
+     * а сверху и снизу — её же увеличенная размытая копия.
+     */
+    val framed: Boolean = false,
     /** Цвет фона «Цвет». */
     val backgroundColor: Int = 0xFF1E1B4B.toInt(),
     /** Цвета и направление фона «Градиент». */
@@ -331,6 +347,57 @@ data class VideoStyle(
 
     /** Обложка на самом деле слева половинкой (без обложки — всё по центру). */
     val sideLayout: Boolean get() = layout == CoverLayout.SIDE && cover != CoverShape.NONE
+
+    /**
+     * Вид «как в Apple Music» (как в присланном примере): обложка слева целиком, под ней тонкая полоса
+     * с временем, название и исполнитель; справа текст потоком с мягкой закраской и точками в паузах;
+     * фон — переливы цветов обложки; в вертикальном и квадратном видео — карточка 16:9 в середине.
+     * Формат, качество, отрезок и прочее не меняются.
+     */
+    fun appleMusicLook(): VideoStyle = copy(
+        layout = CoverLayout.LEFT,
+        cover = CoverShape.ROUNDED,
+        background = BackgroundKind.FLOW,
+        dim = 0.15f,
+        framed = format != VideoFormat.HORIZONTAL,
+        bars = BarsStyle.LINE,
+        barsColor = BarsColor.WHITE,
+        barsAroundCover = false,
+        rays = false,
+        showText = true,
+        showTime = true,
+        pulses = emptyMap(),
+        effects = emptySet(),
+        particles = particles.copy(kind = dev.bogjot.music.domain.ParticleKind.NONE),
+        lyrics = lyrics.copy(
+            font = LyricsFont.SANS,
+            bold = true,
+            italic = false,
+            caps = false,
+            underline = false,
+            shadow = false,
+            center = false,
+            size = 0.25f,
+            color = 0xFFFFFFFF.toInt(),
+            sway = 0f,
+            beat = false,
+            neighbours = true,
+            fill = true,
+            fillColor = 0xFFFFFFFF.toInt(),
+            flow = true,
+            softFill = true,
+            dots = true,
+        ),
+    )
+
+    /** Карточка в середине действует: не для горизонтального формата и не со своим видео на фоне. */
+    val isFramed: Boolean get() = framed && format != VideoFormat.HORIZONTAL && background != BackgroundKind.VIDEO
+
+    /** Обложка слева целиком, под ней полоса, название и исполнитель; справа — текст песни. */
+    val leftLayout: Boolean get() = layout == CoverLayout.LEFT && cover != CoverShape.NONE
+
+    /** Текст песни показывается колонкой справа от обложки. */
+    val lyricsColumn: Boolean get() = sideLayout || leftLayout
 
     /** Обложка на самом деле прыгает под музыку. */
     val pulsing: Boolean get() = cover != CoverShape.NONE && pulses.values.any { it > 0.01f }
@@ -419,6 +486,7 @@ class VideoStyleStore(private val context: Context) {
             vinylSpeed = prefs.float("vinyl_speed", d.vinylSpeed),
             vinylThickness = prefs.float("vinyl_thickness", d.vinylThickness),
             layout = enumOr(prefs.getString("layout", null), d.layout),
+            framed = prefs.getBoolean("framed", d.framed),
             coverSize = prefs.float("cover_size", d.coverSize),
             lyrics = LyricsSettings(
                 font = enumOr(prefs.getString("lyrics_font", null), dl.font),
@@ -436,6 +504,9 @@ class VideoStyleStore(private val context: Context) {
                 neighbours = prefs.getBoolean("lyrics_neighbours", dl.neighbours),
                 fill = prefs.getBoolean("lyrics_fill", dl.fill),
                 fillColor = prefs.getInt("lyrics_fill_color", dl.fillColor),
+                flow = prefs.getBoolean("lyrics_flow", dl.flow),
+                softFill = prefs.getBoolean("lyrics_soft_fill", dl.softFill),
+                dots = prefs.getBoolean("lyrics_dots", dl.dots),
             ),
             pulses = if (prefs.contains("pulses")) {
                 PulseSource.parse(prefs.getString("pulses", null))
@@ -510,6 +581,7 @@ class VideoStyleStore(private val context: Context) {
             .putFloat("vinyl_speed", style.vinylSpeed)
             .putFloat("vinyl_thickness", style.vinylThickness)
             .putString("layout", style.layout.name)
+            .putBoolean("framed", style.framed)
             .putFloat("cover_size", style.coverSize)
             .putString("lyrics_font", style.lyrics.font.name)
             .putBoolean("lyrics_bold", style.lyrics.bold)
@@ -526,6 +598,9 @@ class VideoStyleStore(private val context: Context) {
             .putBoolean("lyrics_neighbours", style.lyrics.neighbours)
             .putBoolean("lyrics_fill", style.lyrics.fill)
             .putInt("lyrics_fill_color", style.lyrics.fillColor)
+            .putBoolean("lyrics_flow", style.lyrics.flow)
+            .putBoolean("lyrics_soft_fill", style.lyrics.softFill)
+            .putBoolean("lyrics_dots", style.lyrics.dots)
             .putString("pulses", PulseSource.format(style.pulses))
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)

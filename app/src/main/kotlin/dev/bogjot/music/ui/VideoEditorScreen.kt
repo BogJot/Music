@@ -342,6 +342,15 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // Одним нажатием — вид как в присланном видео; дальше всё можно менять как обычно.
+                Pill("✨ Как в Apple Music", selected = style == style.appleMusicLook()) {
+                    style = style.appleMusicLook()
+                    Toast.makeText(
+                        context,
+                        "Включён вид «как в Apple Music». Всё можно поменять во вкладках.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
                 EditorTab.entries.forEach { t -> Pill(t.title, selected = tab == t) { tab = t } }
             }
 
@@ -362,6 +371,16 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 }
                                 Pill(label, selected = style.format == f) { style = style.copy(format = f) }
                             }
+                        if (style.format != VideoFormat.HORIZONTAL && style.background != BackgroundKind.VIDEO) {
+                            Section(
+                                "Карточка в середине",
+                                hint = "Кадр собирается горизонтальной карточкой посередине, а сверху и снизу — её же " +
+                                    "увеличенная размытая копия.",
+                            ) {
+                                Pill("Обычный кадр", selected = !style.framed) { style = style.copy(framed = false) }
+                                Pill("Карточка 16:9 в середине", selected = style.framed) { style = style.copy(framed = true) }
+                            }
+                        }
                         }
                         Section("Фон") {
                             BackgroundKind.entries.forEach { b ->
@@ -445,6 +464,15 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 description = "Чем темнее фон, тем лучше видно обложку, текст и полоски.",
                             ) { style = style.copy(dim = it) }
                         }
+                        if (style.background == BackgroundKind.FLOW) {
+                            Group("Переливы обложки", hint = "Мягкие пятна цветов обложки медленно плывут по фону.")
+                            SliderRow(
+                                "Затемнение",
+                                style.dim,
+                                percent(style.dim),
+                                description = "Чем темнее переливы, тем лучше видно обложку и текст.",
+                            ) { style = style.copy(dim = it) }
+                        }
                         Section("Рисунок", hint = "Нарисуйте пальцем поверх фона — потом рисунок можно размыть.") {
                             Pill(if (style.drawing.isEmpty) "Нарисовать…" else "Дорисовать…") { drawingOpen = true }
                             if (!style.drawing.isEmpty) {
@@ -491,7 +519,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                         if (style.cover != CoverShape.NONE) {
                             Section(
                                 "Где обложка",
-                                hint = "«Слева, половинка» — видна половина обложки у левого края, а справа идёт текст песни " +
+                                hint = "«Слева, половинка» — видна половина обложки у левого края. «Слева целиком» — обложка " +
+                                    "слева, под ней полоса, название и исполнитель. В обоих справа идёт текст песни " +
                                     "(настройки — во вкладке «Текст»).",
                             ) {
                                 CoverLayout.entries.forEach { l ->
@@ -753,18 +782,36 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             else -> "Текст найден (${lyricsFound?.source}) — строки появляются точно под музыку."
                         }
                         Group("Текст песни", hint = status)
-                        if (!style.sideLayout) {
+                        if (!style.lyricsColumn) {
                             Section(
                                 "Где показывать",
-                                hint = "Текст песни показывается справа от обложки, когда она слева половинкой.",
+                                hint = "Текст песни показывается справа от обложки, когда она слева (целиком или половинкой).",
                             ) {
-                                Pill("Обложка слева, текст справа", selected = false) {
+                                Pill("Обложка слева целиком", selected = false) {
+                                    style = style.copy(
+                                        layout = CoverLayout.LEFT,
+                                        cover = if (style.cover == CoverShape.NONE) defaults.cover else style.cover,
+                                    )
+                                }
+                                Pill("Обложка слева половинкой", selected = false) {
                                     style = style.copy(
                                         layout = CoverLayout.SIDE,
                                         cover = if (style.cover == CoverShape.NONE) defaults.cover else style.cover,
                                     )
                                 }
                             }
+                        }
+                        Section(
+                            "Строки",
+                            hint = if (look.flow) {
+                                "Потоком: все строки одного размера, спетые — светлее, следующие — бледнее и чуть размыты, " +
+                                    "колонка плавно прокручивается (как в Apple Music). «Появление строки» тут не действует."
+                            } else {
+                                "Обычно: текущая строка крупно посередине, соседние — мельче."
+                            },
+                        ) {
+                            Pill("Обычно", selected = !look.flow) { style = style.copy(lyrics = look.copy(flow = false)) }
+                            Pill("Потоком", selected = look.flow) { style = style.copy(lyrics = look.copy(flow = true)) }
                         }
                         Section("Шрифт") {
                             LyricsFont.entries.forEach { f ->
@@ -805,6 +852,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                         ) { style = style.copy(lyrics = look.copy(sway = it)) }
                         Section("Ещё") {
                             Pill("Подпрыгивает на басах", selected = look.beat) { style = style.copy(lyrics = look.copy(beat = !look.beat)) }
+                            Pill("Точки в паузах", selected = look.dots) { style = style.copy(lyrics = look.copy(dots = !look.dots)) }
                             Pill("Соседние строки", selected = look.neighbours) {
                                 style = style.copy(lyrics = look.copy(neighbours = !look.neighbours))
                             }
@@ -818,6 +866,10 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             Pill("Закрашивать слова", selected = look.fill) { style = style.copy(lyrics = look.copy(fill = true)) }
                         }
                         if (look.fill) {
+                            Section("Край закраски", hint = "Мягкий — слово заливается с размытой границей, как в Apple Music.") {
+                                Pill("Чёткий", selected = !look.softFill) { style = style.copy(lyrics = look.copy(softFill = false)) }
+                                Pill("Мягкий", selected = look.softFill) { style = style.copy(lyrics = look.copy(softFill = true)) }
+                            }
                             Group("Цвет закраски")
                             ColorRow(look.fillColor, swatches) { style = style.copy(lyrics = look.copy(fillColor = it)) }
                         }
@@ -958,7 +1010,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     if (drawingOpen) {
         // Подсказка, где что в кадре: карточка вместе с обложкой и подписями (если они отдельными слоями).
         val guide = remember(scene, style.format) {
-            scene?.takeIf { it.card.width == style.format.width && it.card.height == style.format.height }
+            scene?.takeIf { it.card.frameWidth == style.format.width && it.card.frameHeight == style.format.height && it.card.framed == style.isFramed }
                 ?.let { it.card.drawGuide(it.cardLayer) }
         }
         Dialog(
@@ -1146,6 +1198,7 @@ private data class BackgroundKey(
     val drawing: Drawing,
     val drawingBlur: Float,
     val crop: dev.bogjot.music.video.EdgeCrop,
+    val framed: Boolean,
     val artwork: Bitmap?,
     val custom: Bitmap?,
 )
@@ -1165,6 +1218,8 @@ private data class CardKey(
     val textCenter: Boolean = false,
     val lyrics: Boolean = false,
     val coverSize: Float = 0.5f,
+    val framed: Boolean = false,
+    val bars: BarsStyle = BarsStyle.COLUMNS,
 )
 
 private fun buildScene(
@@ -1194,17 +1249,19 @@ private fun buildScene(
     val backgroundKey = BackgroundKey(
         style.format, style.background, style.blur, style.dim, style.has(VideoEffect.BLACK_WHITE),
         style.backgroundColor, Triple(style.gradientFrom, style.gradientTo, style.gradientDirection),
-        style.drawing, style.drawingBlur, style.crop, artwork, custom,
+        style.drawing, style.drawingBlur, style.crop, card.framed, artwork, custom,
     )
-    val background = if (previous != null && previous.backgroundKey == backgroundKey) {
+    // При «карточке в середине» фон — копия карточки целиком (с обложкой и подписями): собираем заново.
+    val background = if (previous != null && previous.backgroundKey == backgroundKey && !card.framed) {
         previous.background
     } else {
-        card.drawBackground().also { it.setHasMipMap(true) }
+        card.drawFrameBackground().also { it.setHasMipMap(true) }
     }
     val cardKey = CardKey(
         style.format, style.cover, style.has(VideoEffect.VIGNETTE), style.has(VideoEffect.GLOW),
         style.showText, style.showTime, style.bars == BarsStyle.LINE, style.ringBars, artwork,
         style.pulsing, style.layout, style.lyrics.center, card.hasLyrics, style.coverSize,
+        card.framed, style.bars,
     )
     val cardLayer = if (previous != null && previous.cardKey == cardKey) {
         previous.cardLayer
@@ -1254,7 +1311,7 @@ private fun LivePreview(
         if (scene == null) {
             CircularProgressIndicator(color = Color.White)
         } else {
-            val ratio = scene.card.width.toFloat() / scene.card.height
+            val ratio = scene.card.frameWidth.toFloat() / scene.card.frameHeight
             val previewWidth = if (ratio > maxWidth / maxHeight) maxWidth else maxHeight * ratio
             val canvasModifier = if (ratio > maxWidth / maxHeight) {
                 Modifier.width(maxWidth).height(maxWidth / ratio)
@@ -1263,7 +1320,7 @@ private fun LivePreview(
             }
             val card = scene.card
             if (card.videoBackground && backgroundVideo != null) {
-                val previewScale = with(density) { previewWidth.toPx() } / card.width
+                val previewScale = with(density) { previewWidth.toPx() } / card.frameWidth
                 BackgroundVideoView(
                     file = backgroundVideo,
                     version = videoVersion,
@@ -1280,7 +1337,7 @@ private fun LivePreview(
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     native.save()
-                    native.scale(size.width / scene.card.width, size.height / scene.card.height)
+                    native.scale(size.width / scene.card.frameWidth, size.height / scene.card.frameHeight)
                     scene.card.drawFrame(native, timeUs, scene.background, scene.cardLayer)
                     native.restore()
                 }
@@ -1487,10 +1544,12 @@ private fun DrawingScreen(
     var color by remember { mutableIntStateOf(android.graphics.Color.WHITE) }
     var thickness by remember { mutableFloatStateOf(0.35f) }
     var neon by remember { mutableStateOf(true) }
-    val frameWidth = style.format.width
-    val frameHeight = style.format.height
+    // Рисунок — на карточке (при «карточке в середине» это карточка 16:9, а не весь кадр).
+    val cardFormat = if (style.isFramed) VideoFormat.HORIZONTAL else style.format
+    val frameWidth = cardFormat.width
+    val frameHeight = cardFormat.height
     // Фон без рисунка и без его размытия — чтобы рисовать по чёткому.
-    val base by produceState<Bitmap?>(null, style.format) {
+    val base by produceState<Bitmap?>(null, style.format, style.isFramed) {
         val plain = style.copy(drawing = Drawing())
         value = withContext(Dispatchers.Default) {
             runCatching {

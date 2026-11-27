@@ -215,7 +215,7 @@ class VideoExporter(
         )
         val background = File(dir, "background.png")
         withContext(Dispatchers.Default) {
-            val bitmap = card.drawBackground()
+            val bitmap = card.drawFrameBackground()
             background.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }
@@ -269,12 +269,33 @@ class VideoExporter(
         }
         if (backgroundVideo == null) backgroundMotion?.let { videoEffects += it }
 
-        // Положение слоя: середина — ([centerX], [centerY]) в пикселях кадра.
-        fun at(centerX: Float, centerY: Float): StaticOverlaySettings.Builder =
+        // Положение слоя на кадре: середина — ([x], [y]) в пикселях кадра.
+        fun onFrame(x: Float, y: Float): StaticOverlaySettings.Builder =
             StaticOverlaySettings.Builder()
-                .setBackgroundFrameAnchor(2f * centerX / card.width - 1f, 1f - 2f * centerY / card.height)
+                .setBackgroundFrameAnchor(2f * x / card.frameWidth - 1f, 1f - 2f * y / card.frameHeight)
+
+        // Слой карточки: середина — ([centerX], [centerY]) в пикселях карточки, размер — [scale] (при
+        // «карточке в середине» карточка уменьшена и сдвинута, см. VideoCard.frameX/frameY).
+        val k = card.cardScale
+        fun at(centerX: Float, centerY: Float, scaleX: Float = 1f, scaleY: Float = scaleX): StaticOverlaySettings.Builder =
+            onFrame(card.frameX(centerX), card.frameY(centerY)).setScale(scaleX * k, scaleY * k)
 
         val overlays = ArrayList<TextureOverlay>()
+
+        // Карточка в середине: вокруг неё — увеличенная размытая копия (переливы, обложка, текст песни).
+        if (card.framed) {
+            card.flowLayer?.let { flow ->
+                val settings = onFrame(card.frameWidth / 2f, card.frameHeight / 2f)
+                    .setScale(card.outerFlowScaleX, card.outerFlowScaleY).build()
+                overlays += layer(flow, { settings }) { card.drawFlowBackground(it) }
+            }
+            card.outerContent?.let { overlays += BitmapOverlay.createStaticBitmapOverlay(StraightAlpha.copyOf(it)) }
+            card.outerLyrics?.let { small ->
+                val settings = onFrame(card.outerLyricsCenterX, card.outerLyricsCenterY)
+                    .setScale(card.outerLyricsScale, card.outerLyricsScaleY).build()
+                overlays += layer(small, { settings }) { card.drawOuterLyrics(it) }
+            }
+        }
 
         // Под видео-фоном картинка фона прозрачная; в ней только рисунок пальцем — кладём его поверх видео.
         if (backgroundVideo != null && !card.style.drawing.isEmpty) {
@@ -284,15 +305,29 @@ class VideoExporter(
             overlays += BitmapOverlay.createStaticBitmapOverlay(drawing)
         }
 
-        // Частицы: слой в половину размера кадра, растянутый вдвое.
+        // Переливы обложки: маленький слой, растянутый на весь кадр (пятна мягкие — растяжение не видно).
+        val middleX = card.width / 2f
+        val middleY = card.height / 2f
+        card.flowLayer?.let { flow ->
+            val s = card.flowScale
+            val settings = at(middleX, middleY, s).build()
+            overlays += layer(flow, { settings }) { card.drawFlowBackground(it) }
+        }
+
+        // Частицы: слой в половину размера карточки, растянутый вдвое.
         card.particles?.let { particles ->
-            val settings = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
+            val settings = at(middleX, middleY, 2f).build()
             overlays += layer(particles, { settings }) { card.drawParticles(it) }
         }
 
-        // Виньетка, свечение, обложка и подписи — один неподвижный слой размером с кадр.
+        // Виньетка, свечение, обложка и подписи — один неподвижный слой размером с карточку.
         val cardBitmap = withContext(Dispatchers.Default) { StraightAlpha.copyOf(card.drawCard()) }
-        overlays += BitmapOverlay.createStaticBitmapOverlay(cardBitmap)
+        if (card.framed) {
+            val settings = at(middleX, middleY).build()
+            overlays += layer(cardBitmap, { settings })
+        } else {
+            overlays += BitmapOverlay.createStaticBitmapOverlay(cardBitmap)
+        }
 
         // Лучи от обложки — длина по громкости.
         card.raysLayer?.let { rays ->
@@ -304,7 +339,7 @@ class VideoExporter(
         card.coverLayer?.let { cover ->
             overlays += layer(cover, { t ->
                 val s = card.coverScale(t)
-                at(card.coverCenterX, card.coverCenterY).setScale(s, s).build()
+                at(card.coverCenterX, card.coverCenterY, s).build()
             })
         }
 
@@ -312,7 +347,7 @@ class VideoExporter(
         card.vinyl?.let { vinyl ->
             overlays += layer(vinyl, { t ->
                 val s = card.coverScale(t)
-                at(card.coverCenterX, card.coverCenterY).setRotationDegrees(-card.vinylAngle(t)).setScale(s, s).build()
+                at(card.coverCenterX, card.coverCenterY, s).setRotationDegrees(-card.vinylAngle(t)).build()
             })
         }
 
@@ -340,14 +375,15 @@ class VideoExporter(
             overlays += layer(card.strip, { settings }) { card.drawStrip(it) }
         }
 
-        // Зерно плёнки — поверх всего.
+        // Зерно плёнки — поверх всего кадра.
         card.grain?.let { grain ->
-            val settings = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
+            val settings = StaticOverlaySettings.Builder()
+                .setScale(card.frameWidth.toFloat() / grain.width, card.frameHeight.toFloat() / grain.height).build()
             overlays += layer(grain, { settings }) { card.drawGrain(it) }
         }
         // Затухание: чёрный слой поверх всего, прозрачность — по времени.
         if (fadeInMs > 0 || fadeOutMs > 0) {
-            val black = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+            val black = Bitmap.createBitmap(card.frameWidth, card.frameHeight, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
             overlays += object : BitmapOverlay() {
                 override fun getBitmap(presentationTimeUs: Long): Bitmap = black
 
@@ -361,7 +397,7 @@ class VideoExporter(
             }
         }
         // Сжатие: кадр собирается в полном размере, а для маленького файла уменьшается в конце.
-        val frameShortSide = minOf(card.width, card.height)
+        val frameShortSide = minOf(card.frameWidth, card.frameHeight)
         val shrink: Effect? = if (quality.shortSide < frameShortSide) Presentation.createForShortSide(quality.shortSide) else null
 
         val videoSequence: EditedMediaItemSequence
@@ -465,8 +501,8 @@ class VideoExporter(
      */
     private fun backgroundVideoEffects(card: VideoCard, fps: Int, motion: Effect?): List<Effect> {
         val effects = ArrayList<Effect>()
-        val w = card.width
-        val h = card.height
+        val w = card.frameWidth
+        val h = card.frameHeight
         // Срезанные края: остаётся середина, она и заполняет кадр.
         val c = card.style.crop.safe()
         if (!c.isEmpty) {

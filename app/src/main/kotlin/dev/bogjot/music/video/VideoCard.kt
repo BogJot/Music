@@ -12,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -37,8 +38,10 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -80,9 +83,27 @@ class VideoCard(
     /** С какого места песни начинается видео (мс) — чтобы текст шёл вовремя. */
     private val lyricsOffsetMs: Long = 0,
 ) {
-    val width = style.format.width
-    val height = style.format.height
+    /** Карточка 16:9 в середине кадра ([VideoStyle.isFramed]). */
+    val framed: Boolean = style.isFramed
+
+    /** Размер готового видео. */
+    val frameWidth = style.format.width
+    val frameHeight = style.format.height
+
+    /** Размер карточки (всё, кроме копии вокруг неё, рисуется в этих координатах). */
+    val width = if (framed) VideoFormat.HORIZONTAL.width else frameWidth
+    val height = if (framed) VideoFormat.HORIZONTAL.height else frameHeight
     private val vertical = height > width
+
+    /** Где карточка в кадре: точка карточки (x, y) → (x·[cardScale], [cardTop] + y·[cardScale]). */
+    val cardScale: Float = if (framed) frameWidth.toFloat() / width else 1f
+    val cardTop: Float = if (framed) (frameHeight - height * cardScale) / 2f else 0f
+    fun frameX(x: Float): Float = x * cardScale
+    fun frameY(y: Float): Float = cardTop + y * cardScale
+
+    /** Увеличенная копия карточки вокруг неё: заполняет кадр по высоте, середина — посередине. */
+    private val copyScale: Float = frameHeight.toFloat() / height
+    private val copyLeft: Float = (frameWidth - width * copyScale) / 2f
 
     /** Главный цвет обложки и второй цвет для градиентов. */
     private val accent = accentColor(artwork)
@@ -101,9 +122,15 @@ class VideoCard(
     /** Обложка слева половинкой (её середина — на левом краю кадра), справа — подписи, текст песни и полоса. */
     private val sideMode = style.sideLayout
 
+    /** Обложка слева целиком; под ней полоса, название и исполнитель (как в Apple Music). */
+    private val leftMode = style.leftLayout
+
+    /** Текст песни — колонкой справа от обложки. */
+    private val columnMode = sideMode || leftMode
+
     /** Строки текста с привязкой ко времени: текст без времени в видео не показываем — он шёл бы невпопад. */
     private val lyricLines: List<KaraokeLine> =
-        if (sideMode) lyrics.filter { it.timeMs != null }.sortedBy { it.timeMs } else emptyList()
+        if (columnMode) lyrics.filter { it.timeMs != null }.sortedBy { it.timeMs } else emptyList()
 
     /** Есть ли текст песни в кадре. */
     val hasLyrics: Boolean = lyricLines.any { it.text.isNotBlank() }
@@ -121,38 +148,66 @@ class VideoCard(
     /** Отступ сверху и снизу для подписей и полосы в раскладке «слева». */
     private val sideMargin = if (vertical) 220 else 90
 
-    private val contentLeft: Int =
-        if (sideMode) sideBlock / 2 + SIDE_GAP else (width - min(width - 2 * SIDE, MAX_CONTENT)) / 2
-    private val contentWidth: Int =
-        if (sideMode) width - contentLeft - SIDE_RIGHT else min(width - 2 * SIDE, MAX_CONTENT)
+    /** Раскладка «слева целиком»: отступ от левого края и сторона обложки. */
+    private val leftMargin: Int = if (leftMode) (width * LEFT_MARGIN).roundToInt() else 0
+    private val leftCover: Int = if (leftMode) {
+        val wide = width * if (vertical) LEFT_COVER_VERTICAL else LEFT_COVER_WIDE
+        // Под обложкой — полоса, название и исполнитель: им нужно примерно 30 % её высоты.
+        val tall = (height * (1f - 2f * LEFT_VERTICAL_MARGIN)) / 1.3f
+        val biggest = min(width * 0.5f, tall * 1.4f)
+        (min(wide, tall) * coverFactor).coerceIn(min(MIN_COVER.toFloat(), biggest), biggest).roundToInt()
+    } else {
+        0
+    }
+
+    private val contentLeft: Int = when {
+        leftMode -> leftMargin + leftCover + (width * LEFT_GAP).roundToInt()
+        sideMode -> sideBlock / 2 + SIDE_GAP
+        else -> (width - min(width - 2 * SIDE, MAX_CONTENT)) / 2
+    }
+    private val contentWidth: Int = when {
+        leftMode -> width - contentLeft - SIDE_RIGHT
+        sideMode -> width - contentLeft - SIDE_RIGHT
+        else -> min(width - 2 * SIDE, MAX_CONTENT)
+    }
+
+    /** Ширина подписей и полосы: в раскладке «слева целиком» — ширина обложки. */
+    private val textWidth: Int = if (leftMode) leftCover else contentWidth
+    private val stripWidth: Int = if (leftMode) leftCover else contentWidth
 
     /** Подписи по левому краю колонки (в раскладке «слева», если текст не по центру). */
     private val alignLeft = sideMode && !style.lyrics.center
 
+    // В раскладке «слева целиком» подписи — по размеру обложки (мельче, как под обложкой в плеере).
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 64f
+        textSize = if (leftMode) (leftCover * 0.075f).coerceIn(28f, 64f) else 64f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     private val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xB3FFFFFF.toInt()
-        textSize = 44f
+        textSize = if (leftMode) (leftCover * 0.056f).coerceIn(22f, 44f) else 44f
     }
     private val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xB3FFFFFF.toInt()
-        textSize = 34f
+        textSize = if (leftMode) (leftCover * 0.045f).coerceIn(18f, 34f) else 34f
     }
     private val titleLayout = text(title.ifBlank { "—" }, titlePaint, maxLines = if (vertical) 2 else 1)
     private val artistLayout = text(artist.ifBlank { " " }, artistPaint, maxLines = 1)
 
+    /** Тонкая линия, а время — по краям от неё в одной строке (раскладка «слева целиком»). */
+    private val inlineTime = leftMode && style.bars == BarsStyle.LINE && !ringMode
+
     private val barsHeight = when {
         ringMode -> 0
-        style.bars == BarsStyle.LINE -> 40
+        style.bars == BarsStyle.LINE -> if (leftMode) (timePaint.textSize * 1.4f).roundToInt() else 40
+        leftMode -> (leftCover * 0.22f).roundToInt().coerceAtLeast(60)
         vertical -> 220
         else -> 150
     }
     private val stripHeight = when {
         ringMode -> if (style.showTime) TIME_ROW else 0
+        inlineTime -> barsHeight
         else -> barsHeight + if (style.showTime) TIME_GAP + TIME_ROW else 0
     }
 
@@ -165,6 +220,8 @@ class VideoCard(
         0
     } else if (sideMode) {
         sideBlock
+    } else if (leftMode) {
+        leftCover
     } else {
         val margin = if (vertical) 160 else 70
         var other = 0
@@ -189,7 +246,20 @@ class VideoCard(
     val stripTop: Int
 
     init {
-        if (sideMode) {
+        if (leftMode) {
+            // Сверху вниз: обложка, полоса, название, исполнитель — всё вместе по центру по высоте.
+            val gap = (leftCover * LEFT_INFO_GAP).roundToInt()
+            var total = blockSize
+            if (hasStrip) total += gap + stripHeight
+            if (style.showText) total += gap + textHeight
+            blockTop = (height - total) / 2
+            var y = blockTop + blockSize
+            if (hasStrip) y += gap
+            stripTop = y
+            if (hasStrip) y += stripHeight
+            titleTop = y + gap
+            artistTop = titleTop + titleLayout.height + GAP_TITLE
+        } else if (sideMode) {
             blockTop = (height - blockSize) / 2
             if (hasLyrics) {
                 // Подписи — сверху, полоса — снизу, текст песни — между ними.
@@ -221,7 +291,11 @@ class VideoCard(
     }
 
     /** Середина обложки по горизонтали: посередине кадра или на левом краю (видна половинка). */
-    val coverCenterX: Float = if (sideMode) 0f else width / 2f
+    val coverCenterX: Float = when {
+        sideMode -> 0f
+        leftMode -> leftMargin + blockSize / 2f
+        else -> width / 2f
+    }
 
     private val coverRect = RectF(
         coverCenterX - coverSize / 2f, blockTop + (blockSize - coverSize) / 2f,
@@ -284,6 +358,8 @@ class VideoCard(
             BackgroundKind.BLACK -> canvas.drawColor(BLACK)
             // Видео ляжет под этот слой; здесь только рисунок пальцем (если есть).
             BackgroundKind.VIDEO -> Unit
+            // Переливы рисуются отдельным слоем на каждый кадр ([flowLayer]); здесь — тёмная основа.
+            BackgroundKind.FLOW -> canvas.drawColor(darken(flowColors[0], FLOW_BASE))
             BackgroundKind.CUSTOM -> {
                 val image = customBackground ?: artwork
                 if (image != null) {
@@ -301,6 +377,62 @@ class VideoCard(
             layer.recycle()
         }
         return bitmap
+    }
+
+    // ---------- Переливы обложки (живой фон) ----------
+
+    /** Цвета обложки для переливов: самые заметные оттенки. */
+    private val flowColors: IntArray = paletteOf(artwork, accent, secondary)
+
+    /** Фон «Переливы»: мягкие цветные пятна медленно плывут. Слой маленький — растягивается в [FLOW_SCALE] раз. */
+    val flowLayer: Bitmap? = if (style.background == BackgroundKind.FLOW) {
+        Bitmap.createBitmap(max(8, width / FLOW_SCALE), max(8, height / FLOW_SCALE), Bitmap.Config.ARGB_8888)
+    } else {
+        null
+    }
+    private val flowCanvas: Canvas? = flowLayer?.let { Canvas(it) }
+    private val flowPaintBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        if (this@VideoCard.style.has(VideoEffect.BLACK_WHITE)) colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+    }
+    private var drawnFlowFrame = -1
+
+    /** Во сколько раз растянуть слой переливов на кадр. */
+    val flowScale: Float get() = width.toFloat() / (flowLayer?.width ?: width)
+
+    fun drawFlowBackground(timeUs: Long) {
+        val layer = flowLayer ?: return
+        val canvas = flowCanvas ?: return
+        val frame = frameAt(timeUs)
+        if (frame == drawnFlowFrame) return
+        drawnFlowFrame = frame
+        val w = layer.width.toFloat()
+        val h = layer.height.toFloat()
+        val sec = timeUs / 1_000_000f
+        val twoPi = 2f * PI.toFloat()
+        flowPaintBg.shader = null
+        flowPaintBg.color = darken(flowColors[0], FLOW_BASE)
+        canvas.drawRect(0f, 0f, w, h, flowPaintBg)
+        val big = max(w, h)
+        for (k in 0 until FLOW_BLOBS) {
+            val color = flowColors[k % flowColors.size]
+            // У каждого пятна свой медленный путь (20–40 с на круг).
+            val px = FLOW_PERIODS[k % FLOW_PERIODS.size]
+            val py = FLOW_PERIODS[(k + 2) % FLOW_PERIODS.size] * 1.13f
+            val cx = w * (0.5f + 0.42f * sin(sec * twoPi / px + k * 1.7f))
+            val cy = h * (0.5f + 0.42f * cos(sec * twoPi / py + k * 2.3f))
+            val r = big * (0.55f + 0.12f * sin(sec * twoPi / (px * 0.7f) + k))
+            flowPaintBg.shader = RadialGradient(
+                cx, cy, r,
+                intArrayOf(color and 0x00FFFFFF or 0xE8000000.toInt(), color and 0x00FFFFFF or 0x80000000.toInt(), color and 0x00FFFFFF),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, w, h, flowPaintBg)
+        }
+        flowPaintBg.shader = null
+        // Немного темнее — чтобы текст и обложка читались (ползунок «Затемнение»).
+        val dim = (style.dim.coerceIn(0f, 1f) * 0.6f * 255).roundToInt()
+        if (dim > 0) canvas.drawColor(Color.argb(dim, 0, 0, 0))
     }
 
     /** Фон — своё видео: оно лежит под остальными слоями, а [drawBackground] прозрачный. */
@@ -435,9 +567,12 @@ class VideoCard(
 
         if (hasCover && !pulsing) drawCover(canvas, coverRect)
 
-        if (style.showText && !pulsing) drawText(canvas, contentLeft.toFloat(), titleTop.toFloat())
+        if (style.showText && !pulsing) drawText(canvas, textLeft, titleTop.toFloat())
         return bitmap
     }
+
+    /** Левый край подписей: под обложкой или в колонке. */
+    private val textLeft: Float get() = if (leftMode) coverCenterX - textWidth / 2f else contentLeft.toFloat()
 
     /** Название и исполнитель; верх названия — в ([x], [y]). */
     private fun drawText(canvas: Canvas, x: Float, y: Float) {
@@ -562,14 +697,14 @@ class VideoCard(
 
     /** Название и исполнитель отдельным слоем — поверх прыгающей обложки (только если она прыгает). */
     val textLayer: Bitmap? = if (pulsing && style.showText) {
-        Bitmap.createBitmap(contentWidth, max(1, textHeight), Bitmap.Config.ARGB_8888).also { drawText(Canvas(it), 0f, 0f) }
+        Bitmap.createBitmap(textWidth, max(1, textHeight), Bitmap.Config.ARGB_8888).also { drawText(Canvas(it), 0f, 0f) }
     } else {
         null
     }
 
     /** Середина слоя с подписями (в пикселях кадра). */
     val textCenterY: Float get() = titleTop + textHeight / 2f
-    val textCenterX: Float get() = contentLeft + contentWidth / 2f
+    val textCenterX: Float get() = textLeft + textWidth / 2f
 
     /**
      * Неподвижный «скелет» кадра — карточка [card] вместе с обложкой, пластинкой и подписями
@@ -581,7 +716,7 @@ class VideoCard(
         val canvas = Canvas(out)
         coverLayer?.let { canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint) }
         vinyl?.let { canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint) }
-        textLayer?.let { canvas.drawBitmap(it, contentLeft.toFloat(), titleTop.toFloat(), layerPaint) }
+        textLayer?.let { canvas.drawBitmap(it, textLeft, titleTop.toFloat(), layerPaint) }
         return out
     }
 
@@ -668,7 +803,7 @@ class VideoCard(
      * Сколько места над полосой могут занять полоски, которые выпрыгивают выше обычного
      * («Сила» больше ×1 или сила частоты больше 100 %): до подписи над полосой (или до обложки).
      */
-    private val stripLift: Int = if (ringMode || style.bars == BarsStyle.LINE || !hasStrip) {
+    private val stripLift: Int = if (ringMode || style.bars == BarsStyle.LINE || !hasStrip || leftMode) {
         0
     } else if (hasLyrics) {
         // Над полосой — текст песни: полоски выпрыгивают не так высоко.
@@ -689,7 +824,7 @@ class VideoCard(
     private val barsStrength: Float = ParticleField.scaleFor(style.barsStrength, 4f)
 
     /** Полоса с полосками и временем (сверху — запас для высоких полосок); перерисовывается каждый кадр. */
-    val strip: Bitmap = Bitmap.createBitmap(contentWidth + 2 * STRIP_PAD, max(1, stripHeight + stripLift), Bitmap.Config.ARGB_8888)
+    val strip: Bitmap = Bitmap.createBitmap(stripWidth + 2 * STRIP_PAD, max(1, stripHeight + stripLift), Bitmap.Config.ARGB_8888)
     private val stripCanvas = Canvas(strip)
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barRect = RectF()
@@ -699,11 +834,11 @@ class VideoCard(
     /** Верх слоя полосы (с запасом для высоких полосок) и его середина — в пикселях кадра. */
     val stripLayerTop: Int get() = stripTop - stripLift
     val stripCenterY: Float get() = stripLayerTop + (stripHeight + stripLift) / 2f
-    val stripCenterX: Float get() = contentLeft + contentWidth / 2f
+    val stripCenterX: Float get() = if (leftMode) coverCenterX else contentLeft + contentWidth / 2f
 
     private val gradientShader: Shader? = if (style.barsColor == BarsColor.GRADIENT) {
         LinearGradient(
-            STRIP_PAD.toFloat(), 0f, (STRIP_PAD + contentWidth).toFloat(), 0f,
+            STRIP_PAD.toFloat(), 0f, (STRIP_PAD + stripWidth).toFloat(), 0f,
             intArrayOf(accent, secondary, accent), null, Shader.TileMode.CLAMP,
         )
     } else {
@@ -795,9 +930,27 @@ class VideoCard(
         val heights = barHeights(levels)
         val progress = if (durationMs > 0) (timeUs / 1000f / durationMs).coerceIn(0f, 1f) else 0f
         val left = STRIP_PAD.toFloat()
-        val right = left + contentWidth
-        val playedX = left + contentWidth * progress
+        val right = left + stripWidth
+        val playedX = left + stripWidth * progress
         val phase = (timeUs / 1_000_000f * 2f * PI.toFloat() * WAVE_SPEED)
+
+        if (inlineTime) {
+            // «0:17 ━━━━──── 3:20»: время по краям, между ними тонкая линия.
+            val baseline = barsHeight / 2f + timePaint.textSize * 0.36f
+            val total = formatTime(durationMs)
+            val slot = timePaint.measureText(if (total.length > 4) total else "00:00") + timePaint.textSize * 0.6f
+            if (style.showTime) {
+                timePaint.textAlign = Paint.Align.LEFT
+                canvas.drawText(formatTime(timeUs / 1000), left, baseline, timePaint)
+                timePaint.textAlign = Paint.Align.RIGHT
+                canvas.drawText(total, right, baseline, timePaint)
+            }
+            val l = if (style.showTime) left + slot else left
+            val r = if (style.showTime) right - slot else right
+            drawThinLine(canvas, l, r, l + (r - l) * progress)
+            canvas.restore()
+            return
+        }
 
         if (style.bars == BarsStyle.LINE) {
             drawLine(canvas, left, right, playedX)
@@ -845,7 +998,7 @@ class VideoCard(
      */
     private fun drawLevels(canvas: Canvas, heights: FloatArray, phase: Float) {
         val count = heights.size
-        val step = contentWidth.toFloat() / count
+        val step = stripWidth.toFloat() / count
         val center = barsHeight / 2f
         val range = barsHeight - MIN_BAR
         fun level(i: Int): Float = heights[i]
@@ -896,7 +1049,7 @@ class VideoCard(
                 wavePath.reset()
                 val amplitude = barsHeight / 2f - 6f
                 var px = 0f
-                while (px <= contentWidth) {
+                while (px <= stripWidth) {
                     val pos = (px / step - 0.5f).coerceIn(0f, count - 1f)
                     val i = pos.toInt()
                     val a = level(i) + (level(min(i + 1, count - 1)) - level(i)) * (pos - i)
@@ -912,6 +1065,18 @@ class VideoCard(
             }
             BarsStyle.LINE -> Unit
         }
+    }
+
+    /** Тонкая линия прогресса без кружка: сыгранное — ярко, остальное — полупрозрачно. */
+    private fun drawThinLine(canvas: Canvas, left: Float, right: Float, playedX: Float) {
+        val center = barsHeight / 2f
+        val thickness = (timePaint.textSize * 0.28f).coerceAtLeast(4f)
+        setBarPaint(played = false)
+        barRect.set(left, center - thickness / 2, right, center + thickness / 2)
+        canvas.drawRoundRect(barRect, thickness / 2, thickness / 2, barPaint)
+        setBarPaint(played = true)
+        barRect.set(left, center - thickness / 2, max(playedX, left + thickness), center + thickness / 2)
+        canvas.drawRoundRect(barRect, thickness / 2, thickness / 2, barPaint)
     }
 
     /** Простая линия прогресса с кружком. */
@@ -1076,8 +1241,16 @@ class VideoCard(
 
     // ---------- Текст песни (раскладка «слева») ----------
 
-    private val lyricsAreaTop: Int = (if (style.showText) artistTop + artistLayout.height else sideMargin) + LYRICS_GAP
-    private val lyricsAreaBottom: Int = (if (hasStrip) stripLayerTop else height - sideMargin) - LYRICS_GAP
+    private val lyricsAreaTop: Int = if (leftMode) {
+        (height * LEFT_LYRICS_MARGIN).roundToInt()
+    } else {
+        (if (style.showText) artistTop + artistLayout.height else sideMargin) + LYRICS_GAP
+    }
+    private val lyricsAreaBottom: Int = if (leftMode) {
+        height - lyricsAreaTop
+    } else {
+        (if (hasStrip) stripLayerTop else height - sideMargin) - LYRICS_GAP
+    }
 
     /** Текст песни — слой во всю колонку справа (с запасом по краям для покачивания); рисуется каждый кадр. */
     val lyricsLayer: Bitmap? = if (hasLyrics && lyricsAreaBottom - lyricsAreaTop > 40) {
@@ -1197,6 +1370,17 @@ class VideoCard(
             canvas.scale(bump, bump, cx, cy)
         }
 
+        if (lyricsLook.flow) {
+            drawFlow(canvas, layer, ms, index, sec)
+            canvas.restore()
+            fadeColumnEdges(canvas, layer)
+            return
+        }
+
+        // Пауза без слов (пустая строка или вступление) — три точки посередине.
+        val dotsPause = if (lyricsLook.dots) pauseAt(ms, index) else null
+        dotsPause?.let { (from, to) -> drawDots(canvas, cy - dotsHeight / 2f, ms, from, to, sec, 1f) }
+
         val current = index.takeIf { it >= 0 && lyricLines[it].text.isNotBlank() }
         val main = current?.let { lyricLayout(it, main = true) }
         val mainHeight = main?.height?.toFloat() ?: 0f
@@ -1207,10 +1391,11 @@ class VideoCard(
             // Соседние строки заполняют колонку: вверх — уже спетые, вниз — следующие; чем дальше, тем
             // бледнее. Строка, которой не хватает места, не показывается — чтобы не обрезалась.
             val dimGap = lyricsSize * NEIGHBOUR_GAP
-            // Пауза (пустая строка): спетые строки — над серединой, следующие — под ней.
-            val pause = current == null && index >= 0
+            // Пауза (пустая строка): спетые строки — над серединой, следующие — под ней (между ними — точки).
+            val pause = current == null && (index >= 0 || dotsPause != null)
+            val pauseHalf = if (dotsPause != null) dotsHeight / 2f + dimGap else dimGap / 2f
             if (current != null || pause) {
-                var bottom = if (current != null) mainTop - gap else cy - dimGap / 2f
+                var bottom = if (current != null) mainTop - gap else cy - pauseHalf
                 var k = 0
                 var i = index - 1
                 while (i >= 0) {
@@ -1228,7 +1413,7 @@ class VideoCard(
             }
             var y: Float? = when {
                 main != null -> mainTop + mainHeight + gap
-                pause -> cy + dimGap / 2f
+                pause -> cy + pauseHalf
                 else -> null
             }
             var k = 0
@@ -1299,6 +1484,7 @@ class VideoCard(
         chars: Int,
         sung: Sung,
         ms: Long,
+        inkAlpha: Int = base.alpha,
     ) {
         val karaoke = lyricsLook.fill
         val marks = lyricLines[line].marks
@@ -1308,7 +1494,7 @@ class VideoCard(
         val text = lyricText(line)
         val words = wordRanges(line)
         val starts = if (karaoke && sung == Sung.NOW) wordStarts(line) else null
-        val baseAlpha = base.alpha
+        val baseAlpha = inkAlpha
         for ((w, range) in words.withIndex()) {
             val own = marks[w]?.color
             val color: Int
@@ -1342,13 +1528,23 @@ class VideoCard(
                 if (segEnd <= segStart || pos <= segStart) continue
                 val x0 = layout.getPrimaryHorizontal(segStart)
                 val x1 = if (segEnd >= lineEnd) layout.getLineRight(l) else layout.getPrimaryHorizontal(segEnd)
-                val xr = if (pos >= segEnd) {
+                val partial = pos < segEnd
+                var xr = if (!partial) {
                     x1 + pad
                 } else {
                     val whole = pos.toInt()
                     val a = layout.getPrimaryHorizontal(whole)
                     val b = if (whole + 1 < segEnd) layout.getPrimaryHorizontal(whole + 1) else x1
                     a + (b - a) * (pos - whole)
+                }
+                // Мягкий край: краска к границе плавно становится прозрачной.
+                val soft = if (partial && lyricsLook.softFill) ink.textSize * SOFT_EDGE else 0f
+                if (soft > 0f) {
+                    ink.shader = LinearGradient(
+                        LYRICS_PAD + xr - soft, 0f, LYRICS_PAD + xr + soft, 0f,
+                        color or 0xFF000000.toInt(), color and 0x00FFFFFF, Shader.TileMode.CLAMP,
+                    )
+                    xr += soft
                 }
                 canvas.save()
                 canvas.clipRect(
@@ -1362,8 +1558,177 @@ class VideoCard(
                     LYRICS_PAD + layout.getLineLeft(l), top + layout.getLineBaseline(l), ink,
                 )
                 canvas.restore()
+                ink.shader = null
             }
         }
+    }
+
+    // ---------- Точки в паузах ----------
+
+    private val dotsHeight: Float get() = lyricsSize * DOTS_HEIGHT
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Пауза без слов в момент [ms]: (начало, конец) — пустая строка или вступление; null — поют. */
+    private fun pauseAt(ms: Long, index: Int): Pair<Long, Long>? {
+        if (lyricLines.isEmpty()) return null
+        val first = lyricLines.first().timeMs ?: return null
+        if (index < 0) return if (first >= MIN_PAUSE_MS) 0L to first else null
+        if (lyricLines[index].text.isNotBlank()) return null
+        val from = lyricLines[index].timeMs ?: return null
+        val to = lyricLines.getOrNull(index + 1)?.timeMs ?: return null
+        return if (to - from >= MIN_PAUSE_MS) from to to else null
+    }
+
+    /**
+     * Три точки: за паузу загораются по очереди, слегка «дышат», а к концу паузы сжимаются.
+     * [top] — верх строки с точками, [alpha] — общая прозрачность (0..1).
+     */
+    private fun drawDots(canvas: Canvas, top: Float, ms: Long, from: Long, to: Long, sec: Float, alpha: Float) {
+        val r = lyricsSize * DOT_RADIUS
+        val step = r * 3f
+        val total = (to - from).toFloat().coerceAtLeast(1f)
+        val progress = ((ms - from) / (total - DOTS_OUT_MS).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val out = ((to - ms) / DOTS_OUT_MS).coerceIn(0f, 1f)
+        val appear = ((ms - from) / DOTS_IN_MS).coerceIn(0f, 1f)
+        val breath = 1f + 0.12f * sin(sec * 2f * PI.toFloat() / 1.6f)
+        val scale = breath * out * appear
+        if (scale <= 0.01f) return
+        val cy = top + dotsHeight / 2f
+        val width = step * 2f + 2f * r
+        val startX = if (lyricsLook.center) LYRICS_PAD + (contentWidth - width) / 2f + r else LYRICS_PAD + r
+        for (j in 0 until 3) {
+            val lit = (progress * 3f - j).coerceIn(0f, 1f)
+            dotPaint.color = lyricsLook.color
+            dotPaint.alpha = (lyricsAlpha * alpha * (0.35f + 0.65f * lit)).roundToInt().coerceIn(0, 255)
+            canvas.drawCircle(startX + j * step, cy, r * scale * (0.85f + 0.15f * lit), dotPaint)
+        }
+    }
+
+    // ---------- Строки «потоком» (как в Apple Music) ----------
+
+    /** Строка или пауза в колонке «потоком»: [line] — номер строки (−1 — вступление). */
+    private class FlowSlot(val line: Int, val from: Long, val to: Long, val dots: Boolean)
+
+    /** Строки и паузы по порядку (пустые строки без точек места не занимают). */
+    private val flowSlots: List<FlowSlot> = if (!style.lyrics.flow || lyricLines.isEmpty()) {
+        emptyList()
+    } else {
+        buildList {
+            val first = lyricLines.first().timeMs ?: 0L
+            add(FlowSlot(-1, 0L, first, style.lyrics.dots && first >= MIN_PAUSE_MS))
+            lyricLines.forEachIndexed { i, line ->
+                val from = line.timeMs ?: 0L
+                val to = lyricLines.getOrNull(i + 1)?.timeMs ?: (from + 5_000L)
+                add(FlowSlot(i, from, to, line.text.isBlank() && style.lyrics.dots && to - from >= MIN_PAUSE_MS))
+            }
+        }
+    }
+    private var flowHeights = FloatArray(0)
+    private val blurFilters = HashMap<Int, BlurMaskFilter>()
+    private val flowPaint: TextPaint by lazy { lyricsPaint(main = true) }
+
+    /** Высота места под строку [s] в колонке (без промежутка). */
+    private fun slotHeight(s: FlowSlot): Float = when {
+        s.dots -> dotsHeight
+        s.line < 0 || lyricLines[s.line].text.isBlank() -> 0f
+        else -> lyricLayout(s.line, main = true).height.toFloat()
+    }
+
+    private fun drawFlow(canvas: Canvas, layer: Bitmap, ms: Long, index: Int, sec: Float) {
+        val slots = flowSlots
+        if (slots.isEmpty()) return
+        val cur = index + 1 // слот 0 — вступление
+        val gap = lyricsSize * FLOW_GAP
+        // Прокрутка: за [SCROLL_MS] после начала строки колонка плавно доезжает до неё.
+        val since = (ms - slots[cur].from).toFloat()
+        val t = (since / SCROLL_MS).coerceIn(0f, 1f)
+        val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+        val prev = (cur - 1).coerceAtLeast(0)
+
+        // Точки занимают место, только пока идёт их пауза (въезжают и уезжают плавно).
+        if (flowHeights.size != slots.size) flowHeights = FloatArray(slots.size)
+        for ((k, s) in slots.withIndex()) {
+            val h = slotHeight(s)
+            flowHeights[k] = if (!s.dots) h else when (k) {
+                cur -> h * ease
+                prev -> h * (1f - ease)
+                else -> 0f
+            }
+        }
+        // Верх каждого места (нулевые места промежутка не добавляют).
+        fun top(k: Int): Float {
+            var y = 0f
+            for (j in 0 until k) if (flowHeights[j] > 0.5f) y += flowHeights[j] + gap
+            return y
+        }
+        val scroll = top(prev) + (top(cur) - top(prev)) * ease
+        val anchor = layer.height * FLOW_ANCHOR
+        // Положение относительно текущей строки (дробное — во время прокрутки).
+        val focus = prev + (cur - prev) * ease
+
+        val fill = lyricsLook.fill
+        val currentAlpha = if (fill) FLOW_UNSUNG else 1f
+        var y = anchor - scroll
+        for ((k, s) in slots.withIndex()) {
+            val h = flowHeights[k]
+            if (h <= 0.5f) continue
+            val top = y
+            y += h + gap
+            if (top + h < 0f) continue
+            if (top > layer.height) break
+            val d = k - focus
+            val a = when {
+                d <= -1f -> FLOW_SUNG * FLOW_FADE.pow(-d - 1f)
+                d < 0f -> FLOW_SUNG + (currentAlpha - FLOW_SUNG) * (1f + d)
+                d < 1f -> currentAlpha + (FLOW_AHEAD - currentAlpha) * d
+                else -> FLOW_AHEAD * FLOW_FADE.pow(d - 1f)
+            }
+            if (s.dots) {
+                if (k == cur || k == prev) drawDots(canvas, top, ms, s.from, s.to, sec, 1f)
+                continue
+            }
+            val i = s.line
+            val layout = lyricLayout(i, main = true)
+            val paint = flowPaint
+            // Спетая строка с закраской — это текст и краска поверх него: обе вполсилы, чтобы вместе
+            // получилась нужная яркость (иначе спетые строки ярче, чем надо).
+            val doneLayer = if (fill && k < cur) 1f - sqrt(1f - a.coerceIn(0f, 0.99f)) else a
+            val baseA = if (fill && k == prev && k < cur) FLOW_UNSUNG + (doneLayer - FLOW_UNSUNG) * ease else doneLayer
+            paint.alpha = (lyricsAlpha * baseA).roundToInt().coerceIn(0, 255)
+            // Следующие строки чуть размыты — тем сильнее, чем дальше.
+            val blur = if (d > 0.3f) (lyricsSize * FLOW_BLUR * min(d, 3f)).roundToInt() else 0
+            paint.maskFilter = if (blur > 0) blurFilters.getOrPut(blur) { BlurMaskFilter(blur.toFloat(), BlurMaskFilter.Blur.NORMAL) } else null
+            drawLyricLines(canvas, layout, lyricText(i), paint, top, Int.MAX_VALUE)
+            paint.maskFilter = null
+            val sung = when {
+                k < cur -> Sung.DONE
+                k == cur -> Sung.NOW
+                else -> Sung.NOT_YET
+            }
+            // Закраска текущей строки — ярко, независимо от бледности неспетых слов; спетая строка
+            // плавно становится такой же, как остальные спетые.
+            val inkAlpha = when {
+                k == cur -> lyricsAlpha
+                k == prev && fill -> (lyricsAlpha * (1f + (doneLayer - 1f) * ease)).roundToInt()
+                fill && k < cur -> (lyricsAlpha * doneLayer).roundToInt()
+                else -> paint.alpha
+            }
+            drawWordInk(canvas, layout, i, paint, lyricsMainInk, top, Int.MAX_VALUE, sung, ms, inkAlpha)
+        }
+    }
+
+    private val edgeFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+
+    /** Верх и низ колонки плавно тают (строки уходят в прозрачность, а не обрезаются). */
+    private fun fadeColumnEdges(canvas: Canvas, layer: Bitmap) {
+        val h = layer.height.toFloat()
+        edgeFade.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(0x00000000, 0xFF000000.toInt(), 0xFF000000.toInt(), 0x00000000),
+            floatArrayOf(0f, EDGE_FADE_TOP, 1f - EDGE_FADE_BOTTOM, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, layer.width.toFloat(), h, edgeFade)
     }
 
     /** Прозрачность [k]-й соседней строки (0 — ближайшая). */
@@ -1568,12 +1933,63 @@ class VideoCard(
      * Нарисовать кадр [timeUs] на [canvas] размером с кадр. [background] и [card] — готовые
      * неподвижные слои ([drawBackground] и [drawCard]); остальное рисуется здесь.
      */
+    /**
+     * Весь кадр размером [frameWidth]×[frameHeight]: [background] — из [drawFrameBackground],
+     * [card] — из [drawCard]. При «карточке в середине» — копия вокруг и карточка посередине.
+     */
     fun drawFrame(canvas: Canvas, timeUs: Long, background: Bitmap, card: Bitmap) {
         val scale = backgroundScale(timeUs)
         canvas.save()
-        canvas.scale(scale, scale, width / 2f, height / 2f)
-        canvas.drawBitmap(background, null, fullRect, layerPaint)
+        canvas.scale(scale, scale, frameWidth / 2f, frameHeight / 2f)
+        canvas.drawBitmap(background, null, frameRect, layerPaint)
         canvas.restore()
+        if (!framed) {
+            drawCardFrame(canvas, timeUs, card)
+            grain?.let {
+                drawGrain(timeUs)
+                canvas.drawBitmap(it, null, frameRect, layerPaint)
+            }
+            return
+        }
+        // Копия вокруг карточки: переливы, размытая неподвижная часть и размытый текст песни.
+        flowLayer?.let {
+            drawFlowBackground(timeUs)
+            canvas.drawBitmap(it, null, copyRect(0f, 0f, width.toFloat(), height.toFloat()), layerPaint)
+        }
+        outerContent?.let { canvas.drawBitmap(it, null, frameRect, layerPaint) }
+        outerLyrics?.let { small ->
+            drawOuterLyrics(timeUs)
+            val layer = lyricsLayer ?: return@let
+            val l = lyricsCenterX - layer.width / 2f
+            val t = lyricsCenterY - layer.height / 2f
+            canvas.drawBitmap(small, null, copyRect(l, t, l + layer.width, t + layer.height), layerPaint)
+        }
+        canvas.save()
+        canvas.translate(0f, cardTop)
+        canvas.scale(cardScale, cardScale)
+        canvas.clipRect(0, 0, width, height)
+        // Фон карточки уже есть в [background]; переливы двигаются — их рисуем поверх.
+        flowLayer?.let { canvas.drawBitmap(it, null, fullRect, layerPaint) }
+        drawCardFrame(canvas, timeUs, card)
+        canvas.restore()
+        grain?.let {
+            drawGrain(timeUs)
+            canvas.drawBitmap(it, null, frameRect, layerPaint)
+        }
+    }
+
+    /** Где на кадре окажется прямоугольник карточки в увеличенной копии. */
+    private fun copyRect(l: Float, t: Float, r: Float, b: Float) =
+        RectF(copyLeft + l * copyScale, t * copyScale, copyLeft + r * copyScale, b * copyScale)
+
+    private val frameRect = Rect(0, 0, frameWidth, frameHeight)
+
+    /** Всё содержимое карточки (без её фона) в координатах карточки. */
+    private fun drawCardFrame(canvas: Canvas, timeUs: Long, card: Bitmap) {
+        flowLayer?.takeIf { !framed }?.let {
+            drawFlowBackground(timeUs)
+            canvas.drawBitmap(it, null, fullRect, layerPaint)
+        }
         particles?.let {
             drawParticles(timeUs)
             canvas.drawBitmap(it, null, fullRect, layerPaint)
@@ -1601,7 +2017,7 @@ class VideoCard(
             drawRing(timeUs)
             canvas.drawBitmap(it, coverCenterX - it.width / 2f, ringCenterY - it.height / 2f, layerPaint)
         }
-        textLayer?.let { canvas.drawBitmap(it, contentLeft.toFloat(), titleTop.toFloat(), layerPaint) }
+        textLayer?.let { canvas.drawBitmap(it, textLeft, titleTop.toFloat(), layerPaint) }
         lyricsLayer?.let {
             drawLyrics(timeUs)
             canvas.drawBitmap(it, lyricsCenterX - it.width / 2f, lyricsCenterY - it.height / 2f, layerPaint)
@@ -1610,11 +2026,107 @@ class VideoCard(
             drawStrip(timeUs)
             canvas.drawBitmap(strip, stripCenterX - strip.width / 2f, stripLayerTop.toFloat(), layerPaint)
         }
-        grain?.let {
-            drawGrain(timeUs)
-            canvas.drawBitmap(it, null, fullRect, layerPaint)
-        }
     }
+
+    // ---------- Карточка в середине: копия вокруг ----------
+
+    /**
+     * Неподвижный фон всего кадра. Обычно — [drawBackground]. При «карточке в середине» — увеличенная
+     * размытая копия карточки (фон, обложка, подписи) на весь кадр, чуть темнее, и посередине — фон карточки.
+     */
+    fun drawFrameBackground(): Bitmap {
+        val inner = drawBackground()
+        if (!framed) return inner
+        val out = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        if (flowLayer != null) {
+            // Переливы двигаются — копия рисуется на каждом кадре; здесь только тёмная основа.
+            canvas.drawColor(darken(flowColors[0], FLOW_BASE))
+        } else {
+            val snapshot = inner.copy(Bitmap.Config.ARGB_8888, true)
+            Canvas(snapshot).drawBitmap(staticCard(), 0f, 0f, layerPaint)
+            canvas.drawBitmap(blurredCopy(snapshot), null, copyRect(0f, 0f, width.toFloat(), height.toFloat()), layerPaint)
+            snapshot.recycle()
+            canvas.drawColor(Color.argb((COPY_DIM * 255).roundToInt(), 0, 0, 0))
+        }
+        val band = RectF(0f, cardTop, frameWidth.toFloat(), cardTop + height * cardScale)
+        canvas.drawBitmap(inner, null, band, layerPaint)
+        return out
+    }
+
+    /** Карточка без фона: обложка, подписи (и пластинка, если она отдельным слоем). */
+    private fun staticCard(): Bitmap {
+        val card = drawCard()
+        val canvas = Canvas(card)
+        coverLayer?.let { canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint) }
+        vinyl?.let { canvas.drawBitmap(it, coverCenterX - it.width / 2f, coverCenterY - it.height / 2f, layerPaint) }
+        textLayer?.let { canvas.drawBitmap(it, textLeft, titleTop.toFloat(), layerPaint) }
+        return card
+    }
+
+    /** Сильно размытая уменьшенная копия (растягивается — размытие от этого только мягче). */
+    private fun blurredCopy(source: Bitmap): Bitmap {
+        val w = max(8, source.width / COPY_SHRINK)
+        val h = max(8, source.height / COPY_SHRINK)
+        val small = resize(source, Rect(0, 0, source.width, source.height), w, h)
+        val pixels = IntArray(w * h)
+        small.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (small !== source) small.recycle()
+        ImageMath.boxBlurWithAlpha(pixels, w, h, COPY_BLUR)
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** С переливами — размытая обложка и подписи поверх движущейся копии фона (полупрозрачные). */
+    val outerContent: Bitmap? = if (framed && flowLayer != null) {
+        Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888).also { out ->
+            val content = staticCard()
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (OUTER_CONTENT_ALPHA * 255).roundToInt() }
+            Canvas(out).drawBitmap(blurredCopy(content), null, copyRect(0f, 0f, width.toFloat(), height.toFloat()), paint)
+            content.recycle()
+        }
+    } else {
+        null
+    }
+
+    /** Размытая маленькая копия текста песни для копии вокруг карточки; обновляется каждый кадр. */
+    val outerLyrics: Bitmap? = lyricsLayer?.takeIf { framed }?.let {
+        Bitmap.createBitmap(max(4, it.width / COPY_SHRINK), max(4, it.height / COPY_SHRINK), Bitmap.Config.ARGB_8888)
+    }
+    private val outerLyricsCanvas: Canvas? = outerLyrics?.let { Canvas(it) }
+    private var outerLyricsPixels = IntArray(0)
+    private var drawnOuterLyricsFrame = -1
+    private val shrinkPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    fun drawOuterLyrics(timeUs: Long) {
+        val small = outerLyrics ?: return
+        val canvas = outerLyricsCanvas ?: return
+        val layer = lyricsLayer ?: return
+        val frame = frameAt(timeUs)
+        if (frame == drawnOuterLyricsFrame) return
+        drawnOuterLyricsFrame = frame
+        drawLyrics(timeUs)
+        small.eraseColor(Color.TRANSPARENT)
+        canvas.drawBitmap(layer, null, Rect(0, 0, small.width, small.height), shrinkPaint)
+        val n = small.width * small.height
+        if (outerLyricsPixels.size != n) outerLyricsPixels = IntArray(n)
+        small.getPixels(outerLyricsPixels, 0, small.width, 0, 0, small.width, small.height)
+        ImageMath.boxBlurWithAlpha(outerLyricsPixels, small.width, small.height, 2)
+        // Копия текста бледнее настоящего.
+        for (i in 0 until n) {
+            val p = outerLyricsPixels[i]
+            val a = ((p ushr 24) * OUTER_LYRICS_ALPHA).toInt()
+            outerLyricsPixels[i] = (a shl 24) or (p and 0x00FFFFFF)
+        }
+        small.setPixels(outerLyricsPixels, 0, small.width, 0, 0, small.width, small.height)
+    }
+
+    /** Положение и масштаб копии текста песни на кадре (для сборки видео). */
+    val outerLyricsCenterX: Float get() = copyLeft + lyricsCenterX * copyScale
+    val outerLyricsCenterY: Float get() = lyricsCenterY * copyScale
+    val outerLyricsScale: Float get() = (lyricsLayer?.width ?: 1).toFloat() / (outerLyrics?.width ?: 1) * copyScale
+    val outerLyricsScaleY: Float get() = (lyricsLayer?.height ?: 1).toFloat() / (outerLyrics?.height ?: 1) * copyScale
+    val outerFlowScaleX: Float get() = width * copyScale / (flowLayer?.width ?: 1)
+    val outerFlowScaleY: Float get() = height * copyScale / (flowLayer?.height ?: 1)
 
     // ---------- Вспомогательное ----------
 
@@ -1656,7 +2168,7 @@ class VideoCard(
     }
 
     private fun text(value: String, paint: TextPaint, maxLines: Int): StaticLayout =
-        StaticLayout.Builder.obtain(value, 0, value.length, paint, contentWidth)
+        StaticLayout.Builder.obtain(value, 0, value.length, paint, textWidth)
             .setAlignment(if (alignLeft) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER)
             .setMaxLines(maxLines)
             .setEllipsize(TextUtils.TruncateAt.END)
@@ -1729,6 +2241,53 @@ class VideoCard(
         private const val SIDE_COVER_WIDE = 0.6f
         private const val SIDE_GAP = 56
         private const val SIDE_RIGHT = 60
+
+        /** Раскладка «слева целиком»: отступ слева, обложка (доля ширины), промежуток до текста. */
+        private const val LEFT_MARGIN = 0.065f
+        private const val LEFT_COVER_WIDE = 0.34f
+        private const val LEFT_COVER_VERTICAL = 0.40f
+        private const val LEFT_GAP = 0.055f
+        private const val LEFT_VERTICAL_MARGIN = 0.1f
+        private const val LEFT_INFO_GAP = 0.045f
+        private const val LEFT_LYRICS_MARGIN = 0.04f
+
+        /** Копия вокруг карточки: во сколько раз уменьшается перед размытием, размытие, затемнение. */
+        private const val COPY_SHRINK = 6
+        private const val COPY_BLUR = 2
+        private const val COPY_DIM = 0.15f
+        private const val OUTER_CONTENT_ALPHA = 0.85f
+        private const val OUTER_LYRICS_ALPHA = 0.85f
+
+        /** Переливы: слой в [FLOW_SCALE] раз меньше кадра, сколько пятен и их периоды (с). */
+        private const val FLOW_SCALE = 8
+        /** Основа под пятнами — цвет обложки, затемнённый до этой доли. */
+        private const val FLOW_BASE = 0.45f
+        private const val FLOW_BLOBS = 5
+        private val FLOW_PERIODS = floatArrayOf(23f, 31f, 19f, 37f, 27f)
+
+        /** Строки «потоком»: где текущая строка (доля высоты колонки), промежуток (доля размера), прокрутка. */
+        private const val FLOW_ANCHOR = 0.36f
+        private const val FLOW_GAP = 0.5f
+        private const val SCROLL_MS = 520f
+        /** Прозрачность: спетые строки, неспетые слова текущей строки (с закраской), следующие строки. */
+        private const val FLOW_SUNG = 0.62f
+        private const val FLOW_UNSUNG = 0.5f
+        private const val FLOW_AHEAD = 0.4f
+        private const val FLOW_FADE = 0.88f
+        /** Размытие следующих строк (доля размера шрифта на каждую строку вперёд, до трёх). */
+        private const val FLOW_BLUR = 0.022f
+        private const val EDGE_FADE_TOP = 0.1f
+        private const val EDGE_FADE_BOTTOM = 0.16f
+
+        /** Мягкий край закраски (доля размера шрифта). */
+        private const val SOFT_EDGE = 0.45f
+
+        /** Точки в паузах: высота строки и радиус точки (доли размера шрифта), появление и исчезание. */
+        private const val DOTS_HEIGHT = 0.9f
+        private const val DOT_RADIUS = 0.13f
+        private const val DOTS_IN_MS = 300f
+        private const val DOTS_OUT_MS = 450f
+        private const val MIN_PAUSE_MS = 2_500L
 
         /** Текст песни. */
         private const val LYRICS_GAP = 40
@@ -1832,6 +2391,53 @@ class VideoCard(
             hsv[1] = hsv[1].coerceIn(0.35f, 0.8f)
             hsv[2] = max(hsv[2], 0.9f)
             return Color.HSVToColor(hsv)
+        }
+
+        /**
+         * Самые заметные цвета обложки (до 4): оттенки, которых на ней больше всего, с поправкой на
+         * яркость — для «Переливов». Если обложки нет или она серая — [accent] и соседние оттенки.
+         */
+        fun paletteOf(bitmap: Bitmap?, accent: Int, secondary: Int): IntArray {
+            val fallback = intArrayOf(accent, secondary, shiftHue(accent, -50f), shiftHue(accent, 100f))
+            if (bitmap == null) return fallback
+            val small = Bitmap.createScaledBitmap(bitmap, 32, 32, true)
+            val bins = 12
+            val weight = FloatArray(bins)
+            val sums = Array(bins) { FloatArray(3) }
+            val hsv = FloatArray(3)
+            for (y in 0 until small.height) {
+                for (x in 0 until small.width) {
+                    Color.colorToHSV(small.getPixel(x, y), hsv)
+                    if (hsv[1] < 0.2f || hsv[2] < 0.15f) continue
+                    val b = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
+                    val wgt = hsv[1] * hsv[2]
+                    weight[b] += wgt
+                    sums[b][0] += hsv[0] * wgt
+                    sums[b][1] += hsv[1] * wgt
+                    sums[b][2] += hsv[2] * wgt
+                }
+            }
+            if (small !== bitmap) small.recycle()
+            val order = (0 until bins).filter { weight[it] > 0.5f }.sortedByDescending { weight[it] }.take(4)
+            if (order.isEmpty()) return fallback
+            val colors = order.map { b ->
+                val wgt = weight[b]
+                Color.HSVToColor(
+                    floatArrayOf(
+                        sums[b][0] / wgt,
+                        (sums[b][1] / wgt).coerceIn(0.6f, 1f),
+                        (sums[b][2] / wgt).coerceIn(0.65f, 0.95f),
+                    ),
+                )
+            }
+            // Меньше трёх оттенков — добавляем соседние, чтобы переливы не были одноцветными.
+            val result = colors.toMutableList()
+            var shift = 35f
+            while (result.size < 3) {
+                result += shiftHue(colors[0], shift)
+                shift = -shift * 1.5f
+            }
+            return result.toIntArray()
         }
 
         fun shiftHue(color: Int, degrees: Float): Int {
