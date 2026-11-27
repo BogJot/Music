@@ -1336,10 +1336,15 @@ private fun LivePreview(
                 val timeUs = timeUs()
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
-                    native.save()
+                    val saved = native.save()
                     native.scale(size.width / scene.card.frameWidth, size.height / scene.card.frameHeight)
-                    scene.card.drawFrame(native, timeUs, scene.background, scene.cardLayer)
-                    native.restore()
+                    // Ошибка рисования не должна закрывать приложение — просто пропускаем кадр.
+                    try {
+                        scene.card.drawFrame(native, timeUs, scene.background, scene.cardLayer)
+                    } catch (e: Exception) {
+                        android.util.Log.w("VideoPreview", "кадр превью не нарисовался", e)
+                    }
+                    native.restoreToCount(saved)
                 }
             }
         }

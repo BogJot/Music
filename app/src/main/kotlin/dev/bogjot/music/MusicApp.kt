@@ -49,6 +49,8 @@ class MusicApp : Application(), PlaybackDependencies.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // Почему приложение закрылось с ошибкой — покажем при следующем запуске.
+        CrashLog.install(this)
         graph = AppGraph(this)
         // Если в прошлый раз поиск пар для Spotify-треков не закончился — продолжаем.
         graph.importManager.ensureMatching()

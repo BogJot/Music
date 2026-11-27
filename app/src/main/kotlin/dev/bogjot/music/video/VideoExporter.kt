@@ -269,30 +269,27 @@ class VideoExporter(
         }
         if (backgroundVideo == null) backgroundMotion?.let { videoEffects += it }
 
-        // Положение слоя на кадре: середина — ([x], [y]) в пикселях кадра.
-        fun onFrame(x: Float, y: Float): StaticOverlaySettings.Builder =
-            StaticOverlaySettings.Builder()
-                .setBackgroundFrameAnchor(2f * x / card.frameWidth - 1f, 1f - 2f * y / card.frameHeight)
+        // Положение слоя на кадре: середина — ([x], [y]) в пикселях кадра, размер — [scaleX]×[scaleY].
+        fun onFrame(bitmap: Bitmap, x: Float, y: Float, scaleX: Float = 1f, scaleY: Float = scaleX): StaticOverlaySettings.Builder =
+            overlayPlacement(card.frameWidth, card.frameHeight, bitmap.width, bitmap.height, x, y, scaleX, scaleY)
 
         // Слой карточки: середина — ([centerX], [centerY]) в пикселях карточки, размер — [scale] (при
         // «карточке в середине» карточка уменьшена и сдвинута, см. VideoCard.frameX/frameY).
         val k = card.cardScale
-        fun at(centerX: Float, centerY: Float, scaleX: Float = 1f, scaleY: Float = scaleX): StaticOverlaySettings.Builder =
-            onFrame(card.frameX(centerX), card.frameY(centerY)).setScale(scaleX * k, scaleY * k)
+        fun at(bitmap: Bitmap, centerX: Float, centerY: Float, scaleX: Float = 1f, scaleY: Float = scaleX): StaticOverlaySettings.Builder =
+            onFrame(bitmap, card.frameX(centerX), card.frameY(centerY), scaleX * k, scaleY * k)
 
         val overlays = ArrayList<TextureOverlay>()
 
         // Карточка в середине: вокруг неё — увеличенная размытая копия (переливы, обложка, текст песни).
         if (card.framed) {
             card.flowLayer?.let { flow ->
-                val settings = onFrame(card.frameWidth / 2f, card.frameHeight / 2f)
-                    .setScale(card.outerFlowScaleX, card.outerFlowScaleY).build()
+                val settings = onFrame(flow, card.frameWidth / 2f, card.frameHeight / 2f, card.outerFlowScaleX, card.outerFlowScaleY).build()
                 overlays += layer(flow, { settings }) { card.drawFlowBackground(it) }
             }
             card.outerContent?.let { overlays += BitmapOverlay.createStaticBitmapOverlay(StraightAlpha.copyOf(it)) }
             card.outerLyrics?.let { small ->
-                val settings = onFrame(card.outerLyricsCenterX, card.outerLyricsCenterY)
-                    .setScale(card.outerLyricsScale, card.outerLyricsScaleY).build()
+                val settings = onFrame(small, card.outerLyricsCenterX, card.outerLyricsCenterY, card.outerLyricsScale, card.outerLyricsScaleY).build()
                 overlays += layer(small, { settings }) { card.drawOuterLyrics(it) }
             }
         }
@@ -310,20 +307,20 @@ class VideoExporter(
         val middleY = card.height / 2f
         card.flowLayer?.let { flow ->
             val s = card.flowScale
-            val settings = at(middleX, middleY, s).build()
+            val settings = at(flow, middleX, middleY, s).build()
             overlays += layer(flow, { settings }) { card.drawFlowBackground(it) }
         }
 
         // Частицы: слой в половину размера карточки, растянутый вдвое.
         card.particles?.let { particles ->
-            val settings = at(middleX, middleY, 2f).build()
+            val settings = at(particles, middleX, middleY, 2f).build()
             overlays += layer(particles, { settings }) { card.drawParticles(it) }
         }
 
         // Виньетка, свечение, обложка и подписи — один неподвижный слой размером с карточку.
         val cardBitmap = withContext(Dispatchers.Default) { StraightAlpha.copyOf(card.drawCard()) }
         if (card.framed) {
-            val settings = at(middleX, middleY).build()
+            val settings = at(cardBitmap, middleX, middleY).build()
             overlays += layer(cardBitmap, { settings })
         } else {
             overlays += BitmapOverlay.createStaticBitmapOverlay(cardBitmap)
@@ -331,7 +328,7 @@ class VideoExporter(
 
         // Лучи от обложки — длина по громкости.
         card.raysLayer?.let { rays ->
-            val settings = at(card.coverCenterX, card.coverCenterY).build()
+            val settings = at(rays, card.coverCenterX, card.coverCenterY).build()
             overlays += layer(rays, { settings }) { card.drawRays(it) }
         }
 
@@ -339,7 +336,7 @@ class VideoExporter(
         card.coverLayer?.let { cover ->
             overlays += layer(cover, { t ->
                 val s = card.coverScale(t)
-                at(card.coverCenterX, card.coverCenterY, s).build()
+                at(cover, card.coverCenterX, card.coverCenterY, s).build()
             })
         }
 
@@ -347,31 +344,31 @@ class VideoExporter(
         card.vinyl?.let { vinyl ->
             overlays += layer(vinyl, { t ->
                 val s = card.coverScale(t)
-                at(card.coverCenterX, card.coverCenterY, s).setRotationDegrees(-card.vinylAngle(t)).build()
+                at(vinyl, card.coverCenterX, card.coverCenterY, s).setRotationDegrees(-card.vinylAngle(t)).build()
             })
         }
 
         // Кольцо полосок вокруг круглой обложки.
         card.ringLayer?.let { ring ->
-            val settings = at(card.coverCenterX, card.ringCenterY).build()
+            val settings = at(ring, card.coverCenterX, card.ringCenterY).build()
             overlays += layer(ring, { settings }) { card.drawRing(it) }
         }
 
         // Подписи поверх прыгающей обложки.
         card.textLayer?.let { text ->
-            val settings = at(card.textCenterX, card.textCenterY).build()
+            val settings = at(text, card.textCenterX, card.textCenterY).build()
             overlays += layer(text, { settings })
         }
 
         // Текст песни справа от обложки — свой для каждого кадра.
         card.lyricsLayer?.let { lyrics ->
-            val settings = at(card.lyricsCenterX, card.lyricsCenterY).build()
+            val settings = at(lyrics, card.lyricsCenterX, card.lyricsCenterY).build()
             overlays += layer(lyrics, { settings }) { card.drawLyrics(it) }
         }
 
         // Полоса длительности (в режиме кольца — только время) — своя для каждого кадра.
         if (card.hasStrip) {
-            val settings = at(card.stripCenterX, card.stripCenterY).build()
+            val settings = at(card.strip, card.stripCenterX, card.stripCenterY).build()
             overlays += layer(card.strip, { settings }) { card.drawStrip(it) }
         }
 
@@ -403,7 +400,7 @@ class VideoExporter(
         val videoSequence: EditedMediaItemSequence
         val compositionEffects = ArrayList<Effect>()
         if (backgroundVideo == null) {
-            videoEffects += OverlayEffect(overlays)
+            videoEffects += overlayPasses(overlays)
             shrink?.let { videoEffects += it }
             val picture = MediaItem.Builder()
                 .setUri(Uri.fromFile(background))
@@ -422,7 +419,7 @@ class VideoExporter(
                 .setEffects(Effects(listOf(), backgroundVideoEffects(card, quality.fps, backgroundMotion)))
                 .build()
             videoSequence = EditedMediaItemSequence.Builder(listOf(clip)).setIsLooping(true).build()
-            compositionEffects += OverlayEffect(overlays)
+            compositionEffects += overlayPasses(overlays)
             shrink?.let { compositionEffects += it }
         }
         val soundItem = MediaItem.Builder()
@@ -530,6 +527,13 @@ class VideoExporter(
     }
 
     /**
+     * Слои — несколькими проходами по [LAYERS_PER_PASS]: в одном проходе Media3 берёт не больше
+     * 15 слоёв, а видеочипу телефона легче с немногими слоями за раз. Порядок слоёв сохраняется.
+     */
+    private fun overlayPasses(overlays: List<TextureOverlay>): List<Effect> =
+        overlays.chunked(LAYERS_PER_PASS).map { OverlayEffect(it) }
+
+    /**
      * Слой для Media3. [draw] перерисовывает картинку к кадру (null — картинка не меняется),
      * [settings] — где и как её положить. Картинка передаётся с «обычными» цветами ([StraightAlpha]).
      */
@@ -577,8 +581,16 @@ class VideoExporter(
     }
 
     private fun friendly(e: Throwable): String = when (e) {
-        is ExportException -> "Телефон не смог собрать видео (${e.errorCodeName})"
+        // Самая глубокая причина — чтобы по сообщению было видно, что именно не получилось.
+        is ExportException -> "Телефон не смог собрать видео (${e.errorCodeName})" +
+            (rootCause(e).takeIf { it !== e }?.let { "\n${it.javaClass.simpleName}: ${it.message.orEmpty()}" } ?: "")
         else -> e.message ?: e.javaClass.simpleName
+    }
+
+    private fun rootCause(e: Throwable): Throwable {
+        var current = e
+        repeat(10) { current = current.cause ?: return current }
+        return current
     }
 
     private companion object {
@@ -592,5 +604,8 @@ class VideoExporter(
 
         /** Размытие видео-фона делается на кадре, уменьшенном до такой сигмы. */
         const val BLUR_WORK_SIGMA = 6f
+
+        /** Сколько слоёв кладётся на кадр за один проход (см. [overlayPasses]). */
+        const val LAYERS_PER_PASS = 6
     }
 }

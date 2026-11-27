@@ -169,6 +169,7 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
 
     VideoEditorHost(main)
     VideoExportDialog(main)
+    CrashReportDialog()
 
     val trimTarget by main.trimTarget.collectAsStateWithLifecycle()
     trimTarget?.let { track ->
