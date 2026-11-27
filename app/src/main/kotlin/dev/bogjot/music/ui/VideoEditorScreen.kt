@@ -371,6 +371,7 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 }
                                 Pill(label, selected = style.format == f) { style = style.copy(format = f) }
                             }
+                        }
                         if (style.format != VideoFormat.HORIZONTAL && style.background != BackgroundKind.VIDEO) {
                             Section(
                                 "Карточка в середине",
@@ -380,7 +381,6 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill("Обычный кадр", selected = !style.framed) { style = style.copy(framed = false) }
                                 Pill("Карточка 16:9 в середине", selected = style.framed) { style = style.copy(framed = true) }
                             }
-                        }
                         }
                         Section("Фон") {
                             BackgroundKind.entries.forEach { b ->
