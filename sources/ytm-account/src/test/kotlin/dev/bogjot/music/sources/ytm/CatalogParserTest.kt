@@ -75,5 +75,13 @@ class CatalogParserTest {
         assertEquals("Song", LrcParser.cleanTitle("Song [Official Video]"))
         assertEquals("A", LrcParser.mainArtist("A, B & C"))
         assertTrue(LrcParser.plain("a\nb").all { it.timeMs == null })
+        assertEquals(null, lines.first().wordTimesMs)
+    }
+
+    @Test
+    fun lrcWordTimes() {
+        val line = LrcParser.parse("[00:10.00] <00:10.00>Я <00:10.50>иду <00:11.20>до<00:11.40>мой  слово\n").single()
+        assertEquals("Я иду домой  слово", line.text)
+        assertEquals(listOf(10_000L, 10_500L, 11_200L, null), line.wordTimesMs)
     }
 }

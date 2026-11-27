@@ -13,8 +13,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import kotlin.math.abs
 
-/** Строка текста; [timeMs] — когда она звучит (null, если текст без времени). */
-data class LyricLine(val timeMs: Long?, val text: String)
+/**
+ * Строка текста; [timeMs] — когда она звучит (null, если текст без времени).
+ * [wordTimesMs] — когда начинается каждое слово (слова — куски [text] между пробелами), если
+ * в тексте было время слов («<01:02.34>слово»); null — только время строки.
+ */
+data class LyricLine(val timeMs: Long?, val text: String, val wordTimesMs: List<Long?>? = null)
 
 data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val source: String)
 
@@ -70,19 +74,59 @@ object LrcParser {
 
     private val timeTag = Regex("""\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)]""")
 
+    /** Время слова в «расширенном» LRC: «<01:02.34>слово». */
+    private val wordTag = Regex("""<(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)>""")
+
     fun parse(lrc: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
         lrc.lineSequence().forEach { raw ->
             val tags = timeTag.findAll(raw).toList()
             if (tags.isEmpty()) return@forEach
-            val text = raw.substring(tags.last().range.last + 1).trim()
+            val (text, words) = words(raw.substring(tags.last().range.last + 1))
             tags.forEach { m ->
-                val minutes = m.groupValues[1].toLong()
-                val seconds = m.groupValues[2].replace(':', '.').toDouble()
-                out += LyricLine(minutes * 60_000 + (seconds * 1000).toLong(), text)
+                out += LyricLine(ms(m.groupValues[1], m.groupValues[2]), text, words)
             }
         }
         return out.sortedBy { it.timeMs }
+    }
+
+    private fun ms(minutes: String, seconds: String): Long =
+        minutes.toLong() * 60_000 + (seconds.replace(':', '.').toDouble() * 1000).toLong()
+
+    /**
+     * Текст без меток времени слов и время начала каждого слова (null — у слова метки нет).
+     * Без меток — время слов null.
+     */
+    private fun words(body: String): Pair<String, List<Long?>?> {
+        if (!wordTag.containsMatchIn(body)) return body.trim() to null
+        val text = StringBuilder()
+        val times = ArrayList<Long?>()
+        var pending: Long? = null
+        var inWord = false
+        var pos = 0
+        fun take(chunk: String) {
+            for (c in chunk) {
+                if (c.isWhitespace()) {
+                    inWord = false
+                } else if (!inWord) {
+                    inWord = true
+                    times += pending
+                    pending = null
+                }
+                text.append(c)
+            }
+        }
+        for (m in wordTag.findAll(body)) {
+            take(body.substring(pos, m.range.first))
+            pending = ms(m.groupValues[1], m.groupValues[2])
+            // Метка посреди слова (слоги) — новое слово не начинается.
+            if (inWord) pending = null
+            pos = m.range.last + 1
+        }
+        take(body.substring(pos))
+        // Пробелы по краям убираем — слова и их время не сдвигаются.
+        val clean = text.toString().trim()
+        return clean to times.takeIf { list -> list.any { it != null } }
     }
 
     fun plain(text: String): List<LyricLine> = text.lines().map { LyricLine(null, it.trim()) }

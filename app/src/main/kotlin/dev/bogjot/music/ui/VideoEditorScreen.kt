@@ -1696,5 +1696,13 @@ private const val PREVIEW_BARS = 48
 private const val DEFAULT_DURATION_MS = 200_000L
 
 /** Найденный текст → строки для видео (у текста без привязки ко времени время не задано). */
+/** Найденный текст → строки для видео; время слов (если оно есть в тексте) — отметки слов. */
 private fun fromFound(found: dev.bogjot.music.sources.ytm.Lyrics?): List<KaraokeLine> =
-    found?.lines?.map { KaraokeLine(if (found.synced) it.timeMs else null, it.text) }.orEmpty()
+    found?.lines?.map { line ->
+        val time = if (found.synced) line.timeMs else null
+        val words = line.wordTimesMs.takeIf { time != null }.orEmpty()
+        val marks = words.withIndex()
+            .mapNotNull { (i, ms) -> ms?.let { i to dev.bogjot.music.domain.WordMark(startMs = it) } }
+            .toMap()
+        KaraokeLine(time, line.text, marks)
+    }.orEmpty()

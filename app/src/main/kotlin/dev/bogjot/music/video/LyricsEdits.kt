@@ -27,6 +27,7 @@ class LyricsEdits(context: Context) {
                     val mark = WordMark(
                         color = if (m.has("color")) m.getInt("color") else null,
                         startMs = if (m.has("start")) m.getLong("start") else null,
+                        endMs = if (m.has("end")) m.getLong("end") else null,
                     )
                     if (!mark.isEmpty) marks[m.getInt("word")] = mark
                 }
@@ -51,6 +52,7 @@ class LyricsEdits(context: Context) {
                     val m = JSONObject().put("word", word)
                     mark.color?.let { m.put("color", it) }
                     mark.startMs?.let { m.put("start", it) }
+                    mark.endMs?.let { m.put("end", it) }
                     marks.put(m)
                 }
                 o.put("marks", marks)

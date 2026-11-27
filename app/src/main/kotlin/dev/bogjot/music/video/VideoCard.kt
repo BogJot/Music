@@ -31,6 +31,7 @@ import dev.bogjot.music.domain.ParticleField
 import dev.bogjot.music.domain.ParticleKind
 import dev.bogjot.music.domain.Karaoke
 import dev.bogjot.music.domain.KaraokeLine
+import dev.bogjot.music.domain.WordTimes
 import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.exp
@@ -1298,12 +1299,12 @@ class VideoCard(
 
     /** Слова строк (диапазоны символов в показываемом тексте) и когда до них доходит закраска. */
     private val lyricWordRanges = HashMap<Int, List<IntRange>>()
-    private val lyricWordStarts = HashMap<Int, LongArray>()
+    private val lyricWordTimes = HashMap<Int, WordTimes>()
 
     private fun wordRanges(i: Int): List<IntRange> = lyricWordRanges.getOrPut(i) { Karaoke.words(lyricText(i)) }
 
-    private fun wordStarts(i: Int): LongArray =
-        lyricWordStarts.getOrPut(i) { Karaoke.wordStarts(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs) }
+    private fun wordTimes(i: Int): WordTimes =
+        lyricWordTimes.getOrPut(i) { Karaoke.wordTimes(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs) }
 
     /** Какую строку рисуем: ещё не спетую, уже спетую или текущую. */
     private enum class Sung { NOT_YET, DONE, NOW }
@@ -1493,7 +1494,7 @@ class VideoCard(
         if (karaoke && sung == Sung.NOT_YET) return
         val text = lyricText(line)
         val words = wordRanges(line)
-        val starts = if (karaoke && sung == Sung.NOW) wordStarts(line) else null
+        val times = if (karaoke && sung == Sung.NOW) wordTimes(line) else null
         val baseAlpha = inkAlpha
         for ((w, range) in words.withIndex()) {
             val own = marks[w]?.color
@@ -1504,7 +1505,7 @@ class VideoCard(
                 fraction = when (sung) {
                     Sung.DONE -> 1f
                     Sung.NOT_YET -> 0f
-                    Sung.NOW -> starts?.let { Karaoke.progress(it, w, ms) } ?: 1f
+                    Sung.NOW -> times?.let { Karaoke.progress(it, w, ms) } ?: 1f
                 }
             } else {
                 color = own ?: continue
@@ -1528,29 +1529,37 @@ class VideoCard(
                 if (segEnd <= segStart || pos <= segStart) continue
                 val x0 = layout.getPrimaryHorizontal(segStart)
                 val x1 = if (segEnd >= lineEnd) layout.getLineRight(l) else layout.getPrimaryHorizontal(segEnd)
-                val partial = pos < segEnd
-                var xr = if (!partial) {
-                    x1 + pad
-                } else {
+                // Краска не выходит за слово: справа — не дальше конца слова (и чуть за ним).
+                var right = x1 + pad
+                var edgeShader: Shader? = null
+                if (pos < segEnd) {
+                    // До какой точки дошла закраска (между буквами — плавно).
                     val whole = pos.toInt()
                     val a = layout.getPrimaryHorizontal(whole)
                     val b = if (whole + 1 < segEnd) layout.getPrimaryHorizontal(whole + 1) else x1
-                    a + (b - a) * (pos - whole)
+                    val front = a + (b - a) * (pos - whole)
+                    if (lyricsLook.softFill) {
+                        // Мягкий край: полоса перехода шириной soft идёт от начала слова до его конца
+                        // и чуть дальше — к концу слова оно закрашено целиком, без скачка.
+                        val soft = ink.textSize * SOFT_EDGE
+                        val part = ((pos - segStart) / (segEnd - segStart)).coerceIn(0f, 1f)
+                        val edge = front + soft * part
+                        edgeShader = LinearGradient(
+                            LYRICS_PAD + edge - soft, 0f, LYRICS_PAD + edge, 0f,
+                            color or 0xFF000000.toInt(), color and 0x00FFFFFF, Shader.TileMode.CLAMP,
+                        )
+                        right = minOf(right, edge)
+                    } else {
+                        right = front
+                    }
                 }
-                // Мягкий край: краска к границе плавно становится прозрачной.
-                val soft = if (partial && lyricsLook.softFill) ink.textSize * SOFT_EDGE else 0f
-                if (soft > 0f) {
-                    ink.shader = LinearGradient(
-                        LYRICS_PAD + xr - soft, 0f, LYRICS_PAD + xr + soft, 0f,
-                        color or 0xFF000000.toInt(), color and 0x00FFFFFF, Shader.TileMode.CLAMP,
-                    )
-                    xr += soft
-                }
+                if (right <= x0 - pad) continue
+                ink.shader = edgeShader
                 canvas.save()
                 canvas.clipRect(
-                    LYRICS_PAD + minOf(x0 - pad, xr),
+                    LYRICS_PAD + x0 - pad,
                     top + layout.getLineTop(l) - pad * 2f,
-                    LYRICS_PAD + maxOf(x0 - pad, xr),
+                    LYRICS_PAD + right,
                     top + layout.getLineBottom(l) + pad * 2f,
                 )
                 canvas.drawText(

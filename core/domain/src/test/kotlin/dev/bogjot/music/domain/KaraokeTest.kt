@@ -72,6 +72,59 @@ class KaraokeTest {
     }
 
     @Test
+    fun countsSyllables() {
+        assertEquals(1, Karaoke.syllables("strengths"))
+        assertEquals(2, Karaoke.syllables("believe"))
+        assertEquals(1, Karaoke.syllables("love"))
+        assertEquals(2, Karaoke.syllables("little"))
+        assertEquals(1, Karaoke.syllables("the"))
+        assertEquals(3, Karaoke.syllables("здравствуйте"))
+        assertEquals(3, Karaoke.syllables("четыре,"))
+        assertEquals(1, Karaoke.syllables("hmm"))
+        assertEquals(0, Karaoke.syllables("—"))
+    }
+
+    @Test
+    fun timeGoesBySyllablesNotLetters() {
+        // «strengths» — 9 букв, но один слог: поётся не дольше короткого «go».
+        val line = KaraokeLine(0, "go strengths away")
+        val t = Karaoke.wordTimes(line, nextMs = 3_000)
+        val go = t.ends[0] - t.starts[0]
+        val strengths = t.ends[1] - t.starts[1]
+        assertTrue(strengths <= go + 1)
+    }
+
+    @Test
+    fun heldWordEndsWhereMarked() {
+        // «now» тянут до 5 с, следующая строка — с 8 с.
+        val line = KaraokeLine(0, "over now")
+            .withMark(0, WordMark(startMs = 0))
+            .withMark(1, WordMark(startMs = 1_000, endMs = 5_000))
+        val t = Karaoke.wordTimes(line, nextMs = 8_000)
+        assertEquals(1_000L, t.starts[1])
+        assertEquals(5_000L, t.ends[1])
+        assertEquals(0.5f, Karaoke.progress(t, 1, 3_000), 1e-4f)
+        assertEquals(1f, Karaoke.progress(t, 1, 6_000), 0f)
+    }
+
+    @Test
+    fun endOfWordStartsTheNextOneWhenItHasNoTime() {
+        val line = KaraokeLine(0, "a b c").withMark(0, WordMark(endMs = 2_000))
+        val t = Karaoke.wordTimes(line, nextMs = 6_000)
+        assertEquals(2_000L, t.ends[0])
+        assertEquals(2_000L, t.starts[1])
+    }
+
+    @Test
+    fun wordEndCannotOverlapNextWord() {
+        val line = KaraokeLine(0, "a b")
+            .withMark(0, WordMark(endMs = 3_000))
+            .withMark(1, WordMark(startMs = 1_000))
+        val t = Karaoke.wordTimes(line, nextMs = 6_000)
+        assertTrue(t.ends[0] <= t.starts[1])
+    }
+
+    @Test
     fun lineWithoutTimeHasNoStarts() {
         assertEquals(0, Karaoke.wordStarts(KaraokeLine(null, "a b"), 1_000).size)
     }

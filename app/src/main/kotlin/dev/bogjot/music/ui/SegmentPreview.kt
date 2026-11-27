@@ -71,6 +71,17 @@ class SegmentPreview(private val preview: PreviewPlayer) {
         playing = false
     }
 
+    /** Скорость: 1 — обычная, 0,5 — вдвое медленнее (высота голоса не меняется). */
+    fun setSpeed(speed: Float) {
+        if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
+    }
+
+    /** Перейти к [songMs] (время в песне), если играет отрывок с начала песни. */
+    fun seekToSong(songMs: Long) {
+        val from = loaded?.second ?: return
+        player.seekTo((songMs - from).coerceAtLeast(0))
+    }
+
     /** Где сейчас звук — время внутри отрывка (мс), или null, если не играет. */
     fun positionInClipMs(): Long? = if (playing) player.currentPosition else null
 
