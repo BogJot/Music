@@ -18,6 +18,9 @@ android {
         targetSdk = 36
         versionCode = buildNumber
         versionName = "0.1.$buildNumber"
+
+        // Только 64-битные телефоны (все современные): нейросеть для остальных процессоров весит ещё 110 МБ.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     // Один постоянный ключ подписи: тогда обновления ставятся поверх без удаления приложения.
@@ -51,6 +54,8 @@ android {
     }
 
     packaging {
+        // Библиотеки в APK сжаты (иначе нейросеть занимает в нём 36 МБ вместо ~14).
+        jniLibs { useLegacyPackaging = true }
         resources {
             // Лишние файлы из библиотек NewPipeExtractor (jsoup и др.), мешают сборке.
             excludes += setOf(
@@ -102,5 +107,6 @@ dependencies {
     implementation(libs.media3.transformer)
     implementation(libs.media3.effect)
     implementation(libs.okhttp)
+    implementation(libs.onnxruntime.android)
     implementation(libs.kotlinx.coroutines.android)
 }

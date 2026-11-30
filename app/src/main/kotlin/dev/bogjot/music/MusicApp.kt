@@ -112,6 +112,14 @@ class AppGraph(context: Context) : PlaybackDependencies {
     val videoStyles = dev.bogjot.music.video.VideoStyleStore(context)
     val lyricsEdits = dev.bogjot.music.video.LyricsEdits(context)
 
+    /** Разметка текста песни по голосу (нейросеть распознавания речи). */
+    val speechAligner = dev.bogjot.music.video.SpeechAligner(
+        context = context,
+        client = okHttpClient,
+        library = library,
+        downloads = downloads,
+    )
+
     /** «Сохранить как видео». */
     val videoExporter = dev.bogjot.music.video.VideoExporter(
         context = context,

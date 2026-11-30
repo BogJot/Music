@@ -22,6 +22,8 @@ junit = "4.13.2"
 ksp = "2.3.4"
 room = "2.8.3"
 serializationJson = "1.8.0"
+# Нейросеть распознавания речи на телефоне — для разметки текста по голосу (Maven Central).
+onnxruntime = "1.32.0"
 # Перетаскивание в списках Compose (Calvin-LL/Reorderable, Maven Central).
 reorderable = "3.1.0"
 # Версия для ПК: Compose Multiplatform (последний стабильный плагин) и его Material 3.
@@ -48,6 +50,7 @@ media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 

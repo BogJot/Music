@@ -212,6 +212,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val videoStyles: dev.bogjot.music.video.VideoStyleStore get() = graph.videoStyles
 
+    /** Разметка текста по голосу для закраски слов. */
+    val speechAligner: dev.bogjot.music.video.SpeechAligner get() = graph.speechAligner
+
     /** Свой текст песни для видео (исправления, цвета слов). */
     val lyricsEdits: dev.bogjot.music.video.LyricsEdits get() = graph.lyricsEdits
 

@@ -18,6 +18,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.bogjot.music.domain.VoiceAlignment
+import dev.bogjot.music.video.SpeechAligner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -70,6 +77,10 @@ fun LyricsEditor(
     fill: Boolean,
     fillColor: Int,
     swatches: List<Int>,
+    /** Разметка по голосу: чем, для какой песни и какого отрезка (мс). null — нет. */
+    aligner: SpeechAligner? = null,
+    song: SpeechAligner.Song? = null,
+    segment: LongRange = 0L..Long.MAX_VALUE,
 ) {
     var selected by remember { mutableIntStateOf(-1) }
     var word by remember { mutableIntStateOf(-1) }
@@ -88,6 +99,50 @@ fun LyricsEditor(
     /** Кусок, на котором сейчас держат кнопку: строка и где он кончается (номер символа). */
     var pressed by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val current = rememberUpdatedState(lines)
+    // Разметка по голосу: спросить, идёт (что делается сейчас), итог и строки до неё (чтобы вернуть).
+    var autoAsk by remember { mutableStateOf(false) }
+    var autoProgress by remember { mutableStateOf<SpeechAligner.Progress?>(null) }
+    var autoResult by remember { mutableStateOf<String?>(null) }
+    var autoBefore by remember { mutableStateOf<List<KaraokeLine>?>(null) }
+    var autoJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val canAuto = aligner != null && song != null && songMs > 0 &&
+        lines.any { it.timeMs != null && VoiceAlignment.tokens(it.text).size > 0 }
+
+    fun startAuto() {
+        val a = aligner ?: return
+        val s = song ?: return
+        preview.pause()
+        val snapshot = current.value
+        autoResult = null
+        autoBefore = snapshot
+        autoProgress = SpeechAligner.Progress("Начинаю…", 0f)
+        autoJob = scope.launch {
+            try {
+                val outcome = a.align(s, snapshot, segment.first, segment.last) { autoProgress = it }
+                if (outcome.aligned > 0) onChange(outcome.lines)
+                autoResult = when {
+                    outcome.total == 0 -> "В выбранном отрезке нет строк с английскими словами и временем — размечать нечего."
+                    outcome.aligned == 0 ->
+                        "Голос не удалось разобрать ни в одной строке (музыка громче голоса или песня не на английском). " +
+                            "Закраска осталась по слогам."
+                    else -> "Размечено по голосу: ${outcome.aligned} из ${outcome.total} строк." +
+                        if (outcome.unclear > 0) " В ${outcome.unclear} голос не разобрать — там закраска по слогам, как раньше." else ""
+                }
+                if (outcome.aligned == 0) autoBefore = null
+            } catch (e: CancellationException) {
+                autoBefore = null
+                throw e
+            } catch (e: Exception) {
+                autoBefore = null
+                autoResult = "Не получилось разметить: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                autoProgress = null
+                autoJob = null
+            }
+        }
+    }
+
     // Ушли из редактора — песня снова с обычной скоростью.
     DisposableEffect(Unit) { onDispose { preview.setSpeed(1f) } }
 
@@ -257,6 +312,7 @@ fun LyricsEditor(
                 startSync(if (untimed > 0) lines.indexOfFirst { it.timeMs == null }.coerceAtLeast(0) else 0)
             }
         }
+        if (canAuto) Pill("🤖 Разметить по голосу") { autoAsk = true }
         if (lines.any { it.text.isNotBlank() } && songMs > 0) {
             Pill("🎤 Слова под музыку") { startWordSync(if (selected in lines.indices) selected else 0) }
         }
@@ -277,6 +333,74 @@ fun LyricsEditor(
             color = AppColors.TextSecondary,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
+    }
+
+    if (autoAsk) {
+        AlertDialog(
+            onDismissRequest = { autoAsk = false },
+            containerColor = AppColors.Card,
+            title = { Text("Разметить по голосу?") },
+            text = {
+                Text(
+                    "Приложение само послушает песню и найдёт, когда звучит каждая буква, — закраска пойдёт точно как " +
+                        "поют: медленно на протяжных звуках, быстро на коротких. Работает для песен на английском; " +
+                        "размечаются строки выбранного отрезка. Отмеченное вручную время слогов в них заменится." +
+                        if (aligner?.modelReady() == true) "" else
+                            "\n\nВ первый раз скачается модель распознавания речи — 95 МБ (лучше по Wi-Fi).",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    autoAsk = false
+                    startAuto()
+                }) { Text("Разметить") }
+            },
+            dismissButton = { TextButton(onClick = { autoAsk = false }) { Text("Отмена") } },
+        )
+    }
+
+    autoProgress?.let { progress ->
+        AutoPanel {
+            Text("Разметка по голосу", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(
+                "${progress.stage} ${(progress.fraction * 100).toInt()}%",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppColors.TextSecondary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            LinearProgressIndicator(
+                progress = { progress.fraction },
+                color = Color.White,
+                trackColor = AppColors.Divider,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+            )
+            Pill("Отмена") {
+                autoJob?.cancel()
+                autoProgress = null
+            }
+        }
+        return
+    }
+
+    autoResult?.let { message ->
+        AutoPanel {
+            Text(message, color = Color.White)
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Хорошо", selected = true) {
+                    autoResult = null
+                    autoBefore = null
+                }
+                autoBefore?.let { before ->
+                    Pill("Вернуть как было") {
+                        onChange(before)
+                        autoResult = null
+                        autoBefore = null
+                    }
+                }
+            }
+        }
     }
 
     if (wordSync) {
@@ -580,6 +704,19 @@ private fun LineEditor(
 
 /** Сколько нужно держать кнопку, чтобы отметить, когда слово допето (иначе — просто нажатие). */
 private const val HOLD_MS = 350L
+
+/** Рамка для разметки по голосу (идёт / итог). */
+@Composable
+private fun AutoPanel(content: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(AppColors.Card)
+            .padding(14.dp),
+    ) { content() }
+}
 
 /** Кусок строки для отметки под музыку: слог или слово [word] (символы [range] строки). */
 internal class SyncUnit(val word: Int, val range: IntRange, val firstOfWord: Boolean)

@@ -893,6 +893,11 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 fill = look.fill,
                                 fillColor = look.fillColor,
                                 swatches = swatches,
+                                aligner = main.speechAligner,
+                                song = dev.bogjot.music.video.SpeechAligner.Song(
+                                    source.playbackUrl, source.title, source.artist, source.durationMs,
+                                ),
+                                segment = if (songMs > 0) trimFromMs..trimToMs else 0L..Long.MAX_VALUE,
                             )
                         }
                     }
