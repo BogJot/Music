@@ -1305,7 +1305,10 @@ class VideoCard(
 
     /** Закраска строки [i] во времени — до какой буквы она дошла (по слогам и отметкам). */
     private fun lineTiming(i: Int): LineTiming =
-        lyricTimings.getOrPut(i) { Karaoke.lineTiming(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs) }
+        lyricTimings.getOrPut(i) { Karaoke.lineTiming(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs, songTempo) }
+
+    /** Темп песни (мс на слог) — по нему оценивается время строк без разметки. */
+    private val songTempo: Long by lazy { Karaoke.songTempo(lyricLines) }
 
     /** Какую строку рисуем: ещё не спетую, уже спетую или текущую. */
     private enum class Sung { NOT_YET, DONE, NOW }

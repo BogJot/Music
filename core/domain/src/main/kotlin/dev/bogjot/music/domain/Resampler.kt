@@ -14,20 +14,26 @@ import kotlin.math.sin
  */
 object Resampler {
 
-    /** Сколько старых отсчётов брать с каждой стороны (при понижении — больше, по масштабу). */
-    private const val HALF_TAPS = 8
+    /** Сколько отсчётов НОВОЙ частоты брать с каждой стороны (старых при понижении — во столько же раз больше). */
+    private const val HALF_TAPS = 20
+
+    /** Какую долю верхней границы новой частоты оставляем (выше — срез). */
+    private const val CUTOFF = 0.9
+
+    /** Форма окна Кайзера: больше — сильнее гасятся лишние звуки за срезом, но шире переход. */
+    private const val KAISER_BETA = 7.0
 
     fun resample(input: FloatArray, fromRate: Int, toRate: Int): FloatArray {
         require(fromRate > 0 && toRate > 0)
         if (fromRate == toRate || input.isEmpty()) return input.copyOf()
         val ratio = toRate.toDouble() / fromRate
         // Срез чуть ниже половины новой частоты.
-        val cutoff = min(1.0, ratio) * 0.95
+        val cutoff = min(1.0, ratio) * CUTOFF
         val half = HALF_TAPS / min(1.0, ratio)
         // Веса заранее, с шагом 1/STEPS отсчёта (между ними — линейно): синусы на каждый отсчёт — медленно.
         val table = FloatArray((half * STEPS).toInt() + 2) { i ->
             val x = i.toDouble() / STEPS
-            (sinc(x * cutoff) * hann(x / half)).toFloat()
+            (sinc(x * cutoff) * kaiser(x / half)).toFloat()
         }
         fun kernel(x: Double): Float {
             val f = abs(x) * STEPS
@@ -59,6 +65,21 @@ object Resampler {
 
     private fun sinc(x: Double): Double = if (abs(x) < 1e-9) 1.0 else sin(PI * x) / (PI * x)
 
-    /** Окно Ханна на [-1, 1]. */
-    private fun hann(x: Double): Double = if (abs(x) >= 1.0) 0.0 else 0.5 + 0.5 * cos(PI * x)
+    private val kaiserNorm = bessel0(KAISER_BETA)
+
+    /** Окно Кайзера на [-1, 1]. */
+    private fun kaiser(x: Double): Double = if (abs(x) >= 1.0) 0.0 else bessel0(KAISER_BETA * kotlin.math.sqrt(1.0 - x * x)) / kaiserNorm
+
+    /** Функция Бесселя нулевого порядка (ряд). */
+    private fun bessel0(x: Double): Double {
+        var sum = 1.0
+        var term = 1.0
+        val q = x * x / 4.0
+        for (k in 1..40) {
+            term *= q / (k.toDouble() * k)
+            sum += term
+            if (term < 1e-12 * sum) break
+        }
+        return sum
+    }
 }

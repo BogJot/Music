@@ -153,8 +153,8 @@ object Karaoke {
      * Сколько длится закраска строки, если время не задано: до следующей строки, но не дольше,
      * чем нужно, чтобы спеть столько слогов (в долгих проигрышах последнее слово не тянется).
      */
-    fun autoDurationMs(text: String, startMs: Long, nextMs: Long?): Long {
-        val sung = MIN_LINE_MS + syllablesOf(text) * MS_PER_SYLLABLE
+    fun autoDurationMs(text: String, startMs: Long, nextMs: Long?, tempoMs: Long = MS_PER_SYLLABLE): Long {
+        val sung = MIN_LINE_MS + syllablesOf(text) * tempoMs
         val available = nextMs?.let { ((it - startMs) * FILL_SHARE).toLong() } ?: sung
         return available.coerceAtMost(sung).coerceAtLeast(MIN_FILL_MS)
     }
@@ -163,11 +163,33 @@ object Karaoke {
      * Когда закраска доходит до каждого слова: массив на одно больше числа слов,
      * последний элемент — когда строка закрашена целиком. Пустая строка — пустой массив.
      */
-    fun wordStarts(line: KaraokeLine, nextMs: Long?): LongArray = wordTimes(line, nextMs).starts
+    fun wordStarts(line: KaraokeLine, nextMs: Long?, tempoMs: Long = MS_PER_SYLLABLE): LongArray =
+        wordTimes(line, nextMs, tempoMs).starts
+
+    /**
+     * Темп песни: сколько мс поётся один слог. Считается по самой песне — по времени между строками
+     * (медленную песню не торопим, быструю не тянем); меньше трёх строк со временем — обычный темп.
+     */
+    fun songTempo(lines: List<KaraokeLine>): Long {
+        val perSyllable = ArrayList<Double>()
+        for (i in 0 until lines.size - 1) {
+            val a = lines[i].timeMs ?: continue
+            val b = lines[i + 1].timeMs ?: continue
+            val syllables = syllablesOf(lines[i].text)
+            val gap = b - a
+            if (syllables <= 0 || gap <= 0 || gap > TEMPO_MAX_GAP_MS) continue
+            perSyllable += gap.toDouble() / syllables
+        }
+        if (perSyllable.size < 3) return MS_PER_SYLLABLE
+        perSyllable.sort()
+        // Берём меньшую часть: между строками бывают паузы, а настоящий темп — быстрее среднего промежутка.
+        val typical = perSyllable[(perSyllable.size * TEMPO_QUANTILE).toInt().coerceAtMost(perSyllable.size - 1)]
+        return typical.toLong().coerceIn(MIN_TEMPO_MS, MAX_TEMPO_MS)
+    }
 
     /** Когда каждое слово начинает и заканчивает закрашиваться (по [lineTiming]). */
-    fun wordTimes(line: KaraokeLine, nextMs: Long?): WordTimes {
-        val timing = lineTiming(line, nextMs)
+    fun wordTimes(line: KaraokeLine, nextMs: Long?, tempoMs: Long = MS_PER_SYLLABLE): WordTimes {
+        val timing = lineTiming(line, nextMs, tempoMs)
         if (timing.isEmpty) return WordTimes.EMPTY
         val words = words(line.text)
         val starts = LongArray(words.size + 1)
@@ -195,7 +217,7 @@ object Karaoke {
      * делится по слогам, а внутри слога (или куска между отметками) закраска идёт равномерно —
      * как в Apple Music: если слог тянут, он и закрашивается медленно («come·baaack»).
      */
-    fun lineTiming(line: KaraokeLine, nextMs: Long?): LineTiming {
+    fun lineTiming(line: KaraokeLine, nextMs: Long?, tempoMs: Long = MS_PER_SYLLABLE): LineTiming {
         val start = line.timeMs ?: return LineTiming.EMPTY
         val text = line.text
         val words = words(text)
@@ -219,9 +241,9 @@ object Karaoke {
         }
         if (anchors.last().pos < textEnd) {
             val last = anchors.last()
-            val autoEnd = start + autoDurationMs(text, start, nextMs)
+            val autoEnd = start + autoDurationMs(text, start, nextMs, tempoMs)
             // Оставшимся слогам после последней отметки — немного времени после неё.
-            val tail = last.ms + (shape.weight(last.pos, textEnd) * MS_PER_SYLLABLE).toLong()
+            val tail = last.ms + (shape.weight(last.pos, textEnd) * tempoMs).toLong()
             var end = maxOf(autoEnd, tail)
             if (nextMs != null) end = minOf(end, maxOf(nextMs, last.ms))
             anchors += TimeKey(textEnd, maxOf(end, last.ms))
@@ -339,5 +361,11 @@ object Karaoke {
     private const val MIN_FILL_MS = 300L
 
     /** Закраска заканчивается чуть раньше следующей строки. */
-    private const val FILL_SHARE = 0.92
+    private const val FILL_SHARE = 0.93
+
+    /** Темп песни: берётся этот «нижний» кусок промежутков между строками (см. [songTempo]) и границы. */
+    private const val TEMPO_QUANTILE = 0.35
+    private const val TEMPO_MAX_GAP_MS = 9_000L
+    private const val MIN_TEMPO_MS = 240L
+    private const val MAX_TEMPO_MS = 900L
 }

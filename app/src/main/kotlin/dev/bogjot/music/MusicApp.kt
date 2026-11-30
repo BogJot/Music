@@ -82,6 +82,9 @@ class AppGraph(context: Context) : PlaybackDependencies {
     val ytmCatalog = YtmCatalog(innerTube)
     val lyrics = LyricsProvider(okHttpClient, ytmCatalog)
 
+    /** Открытая база текстов с точным временем слогов (AMLL TTML DB, CC0). */
+    val amllDb = dev.bogjot.music.sources.ytm.AmllTtmlDb(okHttpClient, java.io.File(context.cacheDir, "amll"))
+
     override val streamResolver: StreamResolver get() = newPipe
     val metadataProvider: MetadataProvider get() = newPipe
     val searchProvider: SearchProvider get() = newPipe

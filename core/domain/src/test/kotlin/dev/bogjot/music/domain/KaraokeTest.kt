@@ -188,6 +188,22 @@ class KaraokeTest {
     }
 
     @Test
+    fun tempoFollowsTheSong() {
+        fun song(msPerSyllable: Long) = (0 until 12).map { KaraokeLine(it * 8 * msPerSyllable, "one two three four") }
+        // 5 слогов на строку... «one two three four» — 4 слога; промежуток 8×темп/4 слогов → темп×2
+        val slow = Karaoke.songTempo(song(600))
+        val fast = Karaoke.songTempo(song(150))
+        assertTrue("slow=$slow fast=$fast", slow > fast * 2)
+        assertEquals(320L, Karaoke.songTempo(listOf(KaraokeLine(0, "a b"), KaraokeLine(1_000, "c d"))))
+        // Медленная песня закрашивается дольше быстрой, пока строка не кончится.
+        val line = KaraokeLine(0, "one two three four five six")
+        val s = Karaoke.autoDurationMs(line.text, 0, 12_000, tempoMs = 700)
+        val f = Karaoke.autoDurationMs(line.text, 0, 12_000, tempoMs = 250)
+        assertTrue(s > f)
+        assertTrue(s <= (12_000 * 0.95).toLong())
+    }
+
+    @Test
     fun lineWithoutTimeHasNoStarts() {
         assertEquals(0, Karaoke.wordStarts(KaraokeLine(null, "a b"), 1_000).size)
     }

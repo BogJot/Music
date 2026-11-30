@@ -608,6 +608,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return result
     }
 
+    private val openTimedCache = HashMap<String, dev.bogjot.music.sources.ytm.AmllTtmlDb.Found?>()
+
+    /**
+     * Текст песни с точным временем слогов из открытой базы (AMLL TTML DB). null — песни там нет
+     * (в базе несколько тысяч песен) или нет сети.
+     */
+    suspend fun openTimedLyrics(source: dev.bogjot.music.video.VideoSource): dev.bogjot.music.sources.ytm.AmllTtmlDb.Found? {
+        val key = source.playbackUrl
+        if (openTimedCache.containsKey(key)) return openTimedCache[key]
+        val result = runCatching { graph.amllDb.find(source.title, source.artist, source.durationMs) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrNull()
+        // Не запоминаем «не нашли» из-за сети надолго: следующий раз попробуем снова.
+        if (result != null) openTimedCache[key] = result
+        return result
+    }
+
     // ---------- Каталог: исполнители, альбомы, подборки ----------
 
     /** Страница исполнителя. Без id — сначала ищем исполнителя по имени. */

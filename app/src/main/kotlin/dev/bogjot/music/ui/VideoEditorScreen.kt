@@ -188,6 +188,9 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
     var karaoke by remember { mutableStateOf<List<KaraokeLine>?>(null) }
     /** Текст исправляли — он сохранён для этой песни. */
     var karaokeEdited by remember { mutableStateOf(false) }
+    /** Нашлась разметка в открытой базе (текст и время каждого слога) и взята ли она в видео. */
+    var openFound by remember { mutableStateOf<dev.bogjot.music.sources.ytm.AmllTtmlDb.Found?>(null) }
+    var openApplied by remember { mutableStateOf(false) }
     val lyricLines: List<KaraokeLine> = karaoke.orEmpty()
     val timedLines = lyricLines.count { it.timeMs != null && it.text.isNotBlank() }
     /** Цвета для фона и рисунка: сначала два цвета обложки, потом обычные. */
@@ -207,6 +210,13 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
         val saved = withContext(Dispatchers.IO) { main.lyricsEdits.load(source.playbackUrl) }
         karaokeEdited = saved != null
         karaoke = saved ?: fromFound(found)
+        // Открытая база ищется отдельно (нужна сеть) и подставляется, если свой текст не сохранён.
+        val open = main.openTimedLyrics(source)
+        openFound = open
+        if (open != null && !karaokeEdited) {
+            karaoke = open.result.lines
+            openApplied = true
+        }
     }
     // Исправленный текст сохраняется для этой песни (не на каждую букву — с небольшой паузой).
     LaunchedEffect(karaoke, karaokeEdited) {
@@ -774,6 +784,8 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                         val look = style.lyrics
                         val status = when {
                             !lyricsSearched -> "Ищу текст песни…"
+                            openApplied && !karaokeEdited && timedLines > 0 ->
+                                "Текст и время каждого слога — из открытой базы AMLL TTML DB: закраска идёт точно как поют."
                             karaokeEdited && timedLines > 0 -> "Ваш текст песни — строки появляются в заданное время."
                             lyricLines.isEmpty() -> "Текст этой песни не нашёлся. Можно вставить свой текст внизу этой вкладки " +
                                 "и расставить время под музыку."
@@ -782,6 +794,26 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             else -> "Текст найден (${lyricsFound?.source}) — строки появляются точно под музыку."
                         }
                         Group("Текст песни", hint = status)
+                        openFound?.let { open ->
+                            Section(
+                                "Время слогов",
+                                hint = "В открытой базе AMLL TTML DB (общественное достояние, CC0) нашлась эта песня — " +
+                                    "«${open.title}»: точное время каждого слога, как в Apple Music. Выбор заменит текст ниже.",
+                            ) {
+                                Pill("Из открытой базы", selected = openApplied && !karaokeEdited) {
+                                    main.lyricsEdits.clear(source.playbackUrl)
+                                    karaokeEdited = false
+                                    karaoke = open.result.lines
+                                    openApplied = true
+                                }
+                                Pill("Только по строкам", selected = !openApplied && !karaokeEdited) {
+                                    main.lyricsEdits.clear(source.playbackUrl)
+                                    karaokeEdited = false
+                                    karaoke = fromFound(lyricsFound)
+                                    openApplied = false
+                                }
+                            }
+                        }
                         if (!style.lyricsColumn) {
                             Section(
                                 "Где показывать",
@@ -895,7 +927,9 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 onRestore = {
                                     main.lyricsEdits.clear(source.playbackUrl)
                                     karaokeEdited = false
-                                    karaoke = fromFound(lyricsFound)
+                                    val open = openFound
+                                    openApplied = open != null
+                                    karaoke = open?.result?.lines ?: fromFound(lyricsFound)
                                 },
                                 preview = preview,
                                 songUrl = source.playbackUrl,

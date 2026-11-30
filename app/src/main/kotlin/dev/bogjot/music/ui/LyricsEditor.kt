@@ -88,6 +88,7 @@ fun LyricsEditor(
     var syncIndex by remember { mutableIntStateOf(0) }
     var pasting by remember { mutableStateOf(false) }
     val untimed = lines.count { it.timeMs == null && it.text.isNotBlank() }
+    val tempo = remember(lines) { Karaoke.songTempo(lines) }
 
     // «Слова под музыку»: какую строку и какое слово отмечаем, скорость песни.
     var wordSync by remember { mutableStateOf(false) }
@@ -342,15 +343,23 @@ fun LyricsEditor(
             title = { Text("Разметить по голосу?") },
             text = {
                 val mb = aligner?.downloadMb() ?: 0
+                Column {
                 Text(
                     "Приложение само послушает песню и найдёт, когда звучит каждая буква, — закраска пойдёт точно как " +
-                        "поют: медленно на протяжных звуках, быстро на коротких. Работает для песен на английском; " +
+                        "поют: медленно на протяжных звуках, быстро на коротких. Сначала голос отделяется от музыки, " +
+                        "потом нейросеть слушает и голос, и песню. Работает для песен на английском; " +
                         "размечаются строки выбранного отрезка, их время тоже поправится. Отмеченное вручную время " +
-                        "слогов в них заменится. Где голос не разобрать (громкая музыка, хор), останется закраска по слогам." +
+                        "слогов в них заменится. Где голос не разобрать (хор, очень громкая музыка), останется закраска по слогам." +
                         if (mb == 0) "" else
-                            "\n\nВ первый раз скачается модель распознавания речи — $mb МБ (лучше по Wi-Fi). " +
-                                "Разметка целой песни займёт 1–3 минуты.",
+                            "\n\nВ первый раз скачаются нейросети — $mb МБ (лучше по Wi-Fi).",
                 )
+                Text(
+                    "Отрезок в минуту разметится за 2–3 минуты, песня целиком — за 5–8. Можно свернуть окно.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -500,6 +509,7 @@ fun LyricsEditor(
             nextLineMs = (i + 1 until lines.size).firstNotNullOfOrNull { lines[it].timeMs },
             onPlay = { from -> playLine(i, from) },
             onWordSync = { startWordSync(i) },
+            tempoMs = tempo,
             fill = fill,
             fillColor = fillColor,
             swatches = swatches,
@@ -556,6 +566,7 @@ private fun LineEditor(
     nextLineMs: Long?,
     onPlay: (fromMs: Long?) -> Unit,
     onWordSync: () -> Unit,
+    tempoMs: Long,
     fill: Boolean,
     fillColor: Int,
     swatches: List<Int>,
@@ -636,7 +647,7 @@ private fun LineEditor(
         }
 
         if (time == null) return@Column
-        val starts = Karaoke.wordStarts(line, nextLineMs)
+        val starts = Karaoke.wordStarts(line, nextLineMs, tempoMs)
         val at = starts.getOrElse(word) { mark.startMs ?: time }
         val wordStart = words[word].first
 
