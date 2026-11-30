@@ -151,14 +151,12 @@ class KaraokeTest {
     }
 
     @Test
-    fun heldSyllableFillsSlowlyOnItsVowel() {
-        // «back» тянут 2 секунды: «b» проходит быстро, почти всё время — на «a», «ck» — в конце.
+    fun heldSyllableFillsEvenlyOverItsTime() {
+        // «back» тянут 2 секунды — он и закрашивается 2 секунды, равномерно (как в Apple Music).
         val line = KaraokeLine(0, "comeback").withKey(4, 1_000).withKey(8, 3_000)
         val timing = Karaoke.lineTiming(line, nextMs = 5_000)
-        val middle = timing.positionAt(2_000)
-        assertTrue("$middle", middle > 5f && middle < 6f)
-        assertTrue(timing.positionAt(1_100) > 5f)
-        assertTrue(timing.positionAt(2_900) >= 6f)
+        assertEquals(6f, timing.positionAt(2_000), 1e-3f)
+        assertEquals(5f, timing.positionAt(1_500), 1e-3f)
         assertEquals(8f, timing.positionAt(3_000), 1e-4f)
         assertEquals(1_000L, timing.timeAt(4f))
     }

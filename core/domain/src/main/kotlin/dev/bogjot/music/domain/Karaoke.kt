@@ -192,8 +192,8 @@ object Karaoke {
     /**
      * Закраска строки во времени. Опорные точки — начало строки, отмеченное время слов
      * ([KaraokeLine.marks]) и слогов/букв ([KaraokeLine.keys]), конец закраски. Между ними время
-     * делится по слогам, а внутри слога — как поют: согласные проходят быстро, а гласная тянется
-     * («come·baaack» — закраска медленно идёт по «a»).
+     * делится по слогам, а внутри слога (или куска между отметками) закраска идёт равномерно —
+     * как в Apple Music: если слог тянут, он и закрашивается медленно («come·baaack»).
      */
     fun lineTiming(line: KaraokeLine, nextMs: Long?): LineTiming {
         val start = line.timeMs ?: return LineTiming.EMPTY
@@ -242,35 +242,21 @@ object Karaoke {
         return LineTiming(outMs.toLongArray(), outPos.toFloatArray())
     }
 
-    /** Слоги строки: какому слогу принадлежит каждый символ и какая это часть слога. */
+    /** Слоги строки: какому слогу принадлежит каждый символ. */
     private class Shape(text: String, words: List<IntRange>) {
         /** Номер слога символа (−1 — пробел или знак вне слов). */
         val syllableOf = IntArray(text.length) { -1 }
-
-        /** Часть слога: 0 — согласные до гласной, 1 — гласные, 2 — после гласной. */
-        val role = IntArray(text.length)
         val syllables = ArrayList<IntRange>()
         val weights = ArrayList<Float>()
 
         init {
             for (r in words) {
                 val word = text.substring(r)
-                val vowel = Syllables.vowelMask(word)
                 Syllables.split(word).forEachIndexed { k, s ->
                     val id = syllables.size
                     syllables += (r.first + s.first)..(r.first + s.last)
                     weights += 1f + if (k == 0) WORD_EXTRA else 0f
-                    val firstVowel = s.firstOrNull { vowel[it] }
-                    val lastVowel = s.lastOrNull { vowel[it] }
-                    for (i in s) {
-                        syllableOf[r.first + i] = id
-                        role[r.first + i] = when {
-                            firstVowel == null -> 1
-                            i < firstVowel -> 0
-                            i > lastVowel!! -> 2
-                            else -> 1
-                        }
-                    }
+                    for (i in s) syllableOf[r.first + i] = id
                 }
             }
         }
@@ -307,29 +293,8 @@ object Karaoke {
                     while (e < to && syllableOf[e] == id) e++
                     val s = syllables[id]
                     val time = span * (weights[id] * (e - c) / (s.last - s.first + 1)) / total
-                    var onset = 0
-                    var nucleus = 0
-                    var coda = 0
-                    for (i in c until e) when (role[i]) {
-                        0 -> onset++
-                        1 -> nucleus++
-                        else -> coda++
-                    }
-                    if (nucleus == 0) {
-                        for (i in c until e) duration[i - from] = time / (e - c)
-                    } else {
-                        // Согласные — быстро (но не больше четверти слога), остальное — гласным.
-                        val onsetEach = if (onset > 0) minOf(CONSONANT_MS, time * 0.25f / onset) else 0f
-                        val codaEach = if (coda > 0) minOf(CONSONANT_MS, time * 0.25f / coda) else 0f
-                        val nucleusEach = (time - onsetEach * onset - codaEach * coda) / nucleus
-                        for (i in c until e) {
-                            duration[i - from] = when (role[i]) {
-                                0 -> onsetEach
-                                1 -> nucleusEach
-                                else -> codaEach
-                            }
-                        }
-                    }
+                    // Внутри слога — равномерно (как в Apple Music: кусок с одним временем заливается ровно).
+                    for (i in c until e) duration[i - from] = time / (e - c)
                     c = e
                 }
             }
@@ -364,9 +329,6 @@ object Karaoke {
             else -> (timeMs - a).toFloat() / (b - a).toFloat()
         }
     }
-
-    /** Сколько примерно звучит согласная, когда слог тянут (остальное время — гласной). */
-    private const val CONSONANT_MS = 70f
 
     /** Примерно столько поётся один слог, если время слов не задано. */
     private const val MS_PER_SYLLABLE = 320L

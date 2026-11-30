@@ -187,6 +187,11 @@ data class LyricsSettings(
     val softFill: Boolean = false,
     /** Три точки в паузах без слов (загораются по очереди). */
     val dots: Boolean = false,
+    /**
+     * Поющееся слово «как в Apple Music»: чуть поднимается, пока его поют; долгие слова ещё и
+     * светятся и немного растут — по буквам, вслед за закраской, а потом свечение гаснет.
+     */
+    val emphasis: Boolean = false,
 )
 
 /** Дополнительные эффекты (можно несколько). Всё плавное — без вспышек и тряски. */
@@ -387,6 +392,7 @@ data class VideoStyle(
             flow = true,
             softFill = true,
             dots = true,
+            emphasis = true,
         ),
     )
 
@@ -507,6 +513,7 @@ class VideoStyleStore(private val context: Context) {
                 flow = prefs.getBoolean("lyrics_flow", dl.flow),
                 softFill = prefs.getBoolean("lyrics_soft_fill", dl.softFill),
                 dots = prefs.getBoolean("lyrics_dots", dl.dots),
+                emphasis = prefs.getBoolean("lyrics_emphasis", dl.emphasis),
             ),
             pulses = if (prefs.contains("pulses")) {
                 PulseSource.parse(prefs.getString("pulses", null))
@@ -601,6 +608,7 @@ class VideoStyleStore(private val context: Context) {
             .putBoolean("lyrics_flow", style.lyrics.flow)
             .putBoolean("lyrics_soft_fill", style.lyrics.softFill)
             .putBoolean("lyrics_dots", style.lyrics.dots)
+            .putBoolean("lyrics_emphasis", style.lyrics.emphasis)
             .putString("pulses", PulseSource.format(style.pulses))
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)

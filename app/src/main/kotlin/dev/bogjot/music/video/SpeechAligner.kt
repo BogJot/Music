@@ -11,6 +11,7 @@ import android.media.MediaFormat
 import dev.bogjot.music.data.LibraryRepository
 import dev.bogjot.music.domain.KaraokeLine
 import dev.bogjot.music.domain.Resampler
+import dev.bogjot.music.domain.SongAlignment
 import dev.bogjot.music.domain.VoiceAlignment
 import dev.bogjot.music.library.Downloads
 import kotlinx.coroutines.Dispatchers
@@ -39,10 +40,24 @@ class SpeechAligner(
     private val library: LibraryRepository,
     private val downloads: Downloads,
 ) {
-    private val modelFile get() = File(context.filesDir, "models/$MODEL_NAME")
+    /** Нейросеть распознавания речи: где лежит, сколько весит, какой у неё словарь. */
+    class SpeechModel(
+        val fileName: String,
+        val url: String,
+        val bytes: Long,
+        val vocabulary: VoiceAlignment.Vocabulary,
+        /** Ниже этой уверенности строка считается неразобранной (подобрано на песнях с разметкой слов). */
+        val minConfidence: Float,
+    )
+
+    private val model = MODEL
+    private val modelFile get() = File(context.filesDir, "models/${model.fileName}")
 
     /** Модель уже скачана. */
-    fun modelReady(): Boolean = modelFile.length() == MODEL_BYTES
+    fun modelReady(): Boolean = modelFile.length() == model.bytes
+
+    /** Сколько мегабайт скачивать (0 — уже скачана). */
+    fun downloadMb(): Int = if (modelReady()) 0 else (model.bytes / 1_000_000).toInt()
 
     /** Что сейчас делается: [stage] — для человека, [fraction] — 0..1. */
     data class Progress(val stage: String, val fraction: Float)
@@ -65,7 +80,8 @@ class SpeechAligner(
         onProgress: (Progress) -> Unit,
     ): Outcome = withContext(Dispatchers.Default) {
         // Строки отрезка: начинаются до его конца, а следующая строка — после его начала.
-        val timed = lines.indices.filter { lines[it].timeMs != null && VoiceAlignment.tokens(lines[it].text).size > 0 }
+        val vocab = model.vocabulary
+        val timed = lines.indices.filter { lines[it].timeMs != null && VoiceAlignment.tokens(lines[it].text, vocab).size > 0 }
         fun nextTime(i: Int): Long? = (i + 1 until lines.size).firstNotNullOfOrNull { lines[it].timeMs }
         val chosen = timed.filter { i ->
             val start = lines[i].timeMs!!
@@ -74,10 +90,11 @@ class SpeechAligner(
         }
         if (chosen.isEmpty()) return@withContext Outcome(lines, 0, 0, 0)
 
-        // 1. Модель.
+        // 1. Модель (старую, меньшую, удаляем — она больше не нужна).
+        withContext(Dispatchers.IO) { OLD_MODELS.forEach { File(context.filesDir, "models/$it").delete() } }
         if (!modelReady()) downloadModel { onProgress(Progress("Скачиваю модель распознавания речи…", it)) }
 
-        // 2. Звук отрезка, 16 кГц.
+        // 2. Звук отрезка, 16 кГц (с запасом: текст бывает сдвинут на несколько секунд).
         onProgress(Progress("Готовлю песню…", 0f))
         val audioFile = withContext(Dispatchers.IO) {
             library.localPathFor(song.playbackUrl)?.let(::File)?.takeIf { it.exists() }
@@ -93,49 +110,85 @@ class SpeechAligner(
         }
         val firstStart = chosen.minOf { lines[it].timeMs!! }
         val lastEnd = chosen.maxOf { (nextTime(it) ?: (lines[it].timeMs!! + LAST_LINE_MS)) }
-        val pcm = decode16k(audioFile, (firstStart - PRE_MS).coerceAtLeast(0), lastEnd + POST_MS) {
+        val margin = SongAlignment.MAX_SHIFT_MS + SongAlignment.BAND_MS
+        val pcm = decode16k(audioFile, (firstStart - margin).coerceAtLeast(0), lastEnd + margin) {
             onProgress(Progress("Готовлю песню…", it))
         }
 
-        // 3. Строка за строкой.
+        // 3. Нейросеть слушает весь кусок — частями по 20 с (с запасом по краям, чтобы на стыках не ошибаться).
+        val logits = listen(pcm) { onProgress(Progress("Слушаю песню…", it)) }
+        currentCoroutineContext().ensureActive()
+
+        // 4. Разметка всех строк сразу.
+        onProgress(Progress("Размечаю строки…", 1f))
+        val found = SongAlignment.align(
+            logits.first, logits.second, vocab, pcm.startMs,
+            chosen.map { SongAlignment.Line(lines[it].text, lines[it].timeMs!!) },
+            endMs = pcm.startMs + logits.second * VoiceAlignment.FRAME_MS,
+            minConfidence = model.minConfidence,
+        )
         val result = lines.toMutableList()
         var aligned = 0
-        var unclear = 0
-        val env = OrtEnvironment.getEnvironment()
-        val options = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(THREADS)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        chosen.forEachIndexed { n, i ->
+            val line = lines[i]
+            val r = found[n]
+            val keys = r.keys
+            if (keys != null) {
+                aligned++
+                // Время слов из разметки по голосу заменяет прежнее (цвета слов остаются).
+                val marks = line.marks.mapValues { (_, m) -> m.copy(startMs = null, endMs = null) }.filterValues { !it.isEmpty }
+                result[i] = line.copy(timeMs = r.timeMs, marks = marks, keys = keys)
+            } else {
+                result[i] = line.copy(timeMs = r.timeMs)
+            }
         }
-        env.createSession(modelFile.path, options).use { session ->
-            val input = session.inputNames.first()
-            chosen.forEachIndexed { n, i ->
-                currentCoroutineContext().ensureActive()
-                onProgress(Progress("Слушаю строку ${n + 1} из ${chosen.size}…", n.toFloat() / chosen.size))
-                val line = lines[i]
-                val start = line.timeMs!!
-                val windowStart = (start - PRE_MS).coerceAtLeast(pcm.startMs)
-                val windowEnd = minOf((nextTime(i) ?: (start + LAST_LINE_MS)), start + MAX_LINE_MS) + POST_MS
-                val samples = pcm.slice(windowStart, windowEnd)
-                val frames = samples.size / SAMPLES_PER_FRAME
-                if (frames < 4) {
-                    unclear++
-                    return@forEachIndexed
-                }
-                val logits = run(env, session, input, normalize(samples))
-                val found = VoiceAlignment.alignLine(line.text, logits.first, logits.second, windowStart)
-                if (found == null || found.confidence < VoiceAlignment.MIN_CONFIDENCE) {
-                    unclear++
-                } else {
-                    aligned++
-                    // Время слов из разметки по голосу заменяет прежнее (цвета слов остаются).
-                    val marks = line.marks.mapValues { (_, m) -> m.copy(startMs = null, endMs = null) }
-                        .filterValues { !it.isEmpty }
-                    result[i] = line.copy(marks = marks, keys = found.keys)
-                }
+        // Если весь текст был сдвинут — так же сдвигаем строки вне отрезка (иначе порядок нарушится).
+        val shifts = chosen.indices.filter { found[it].keys == null }.map { found[it].timeMs - lines[chosen[it]].timeMs!! }
+            .ifEmpty { chosen.indices.map { found[it].timeMs - lines[chosen[it]].timeMs!! } }.sorted()
+        val typical = shifts[shifts.size / 2]
+        if (kotlin.math.abs(typical) > 250) {
+            lines.indices.filter { it !in chosen && lines[it].timeMs != null }.forEach { i ->
+                result[i] = lines[i].copy(timeMs = (lines[i].timeMs!! + typical).coerceAtLeast(0))
             }
         }
         onProgress(Progress("Готово", 1f))
-        Outcome(result, aligned, unclear, chosen.size)
+        Outcome(result, aligned, chosen.size - aligned, chosen.size)
+    }
+
+    /** Выходы модели для всего куска [pcm]: значения подряд (кадры × словарь) и число кадров. */
+    private suspend fun listen(pcm: Pcm, onFraction: (Float) -> Unit): Pair<FloatArray, Int> {
+        val env = OrtEnvironment.getEnvironment()
+        val options = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(minOf(THREADS, Runtime.getRuntime().availableProcessors()))
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+        val samples = pcm.samples
+        val total = samples.size / SAMPLES_PER_FRAME
+        val size = model.vocabulary.size
+        val out = FloatArray(total * size)
+        env.createSession(modelFile.path, options).use { session ->
+            val input = session.inputNames.first()
+            var core = 0
+            while (core < samples.size) {
+                currentCoroutineContext().ensureActive()
+                onFraction(core.toFloat() / samples.size)
+                val from = maxOf(0, core - CONTEXT_SAMPLES)
+                val to = minOf(samples.size, core + CHUNK_SAMPLES + CONTEXT_SAMPLES)
+                if (to - from >= SAMPLES_PER_FRAME * 4) {
+                    val (logits, frames) = run(env, session, input, normalize(samples.copyOfRange(from, to)))
+                    // Берём кадры середины (без запаса по краям), кладём на их место в песне.
+                    val f0 = from / SAMPLES_PER_FRAME
+                    val a = core / SAMPLES_PER_FRAME - f0
+                    val b = minOf((core + CHUNK_SAMPLES) / SAMPLES_PER_FRAME, total) - f0
+                    for (f in a until minOf(b, frames)) {
+                        logits.copyInto(out, (f0 + f) * size, f * size, (f + 1) * size)
+                    }
+                }
+                core += CHUNK_SAMPLES
+            }
+        }
+        onFraction(1f)
+        return out to total
     }
 
     /** Выходы модели: значения подряд (кадры × словарь) и число кадров. */
@@ -144,8 +197,9 @@ class SpeechAligner(
             session.run(mapOf(input to tensor)).use { out ->
                 @Suppress("UNCHECKED_CAST")
                 val frames = (out[0].value as Array<Array<FloatArray>>)[0]
-                val flat = FloatArray(frames.size * VoiceAlignment.VOCAB_SIZE)
-                frames.forEachIndexed { t, row -> row.copyInto(flat, t * VoiceAlignment.VOCAB_SIZE, 0, VoiceAlignment.VOCAB_SIZE) }
+                val size = model.vocabulary.size
+                val flat = FloatArray(frames.size * size)
+                frames.forEachIndexed { t, row -> row.copyInto(flat, t * size, 0, size) }
                 return flat to frames.size
             }
         }
@@ -174,7 +228,7 @@ class SpeechAligner(
             currentCoroutineContext().ensureActive()
             try {
                 val have = part.length()
-                val request = Request.Builder().url(MODEL_URL).apply {
+                val request = Request.Builder().url(model.url).apply {
                     if (have > 0) header("Range", "bytes=$have-")
                 }.build()
                 client.newCall(request).execute().use { response ->
@@ -194,18 +248,18 @@ class SpeechAligner(
                                 if (read < 0) break
                                 file.write(buffer, 0, read)
                                 done += read
-                                onFraction((done.toFloat() / MODEL_BYTES).coerceIn(0f, 1f))
+                                onFraction((done.toFloat() / model.bytes).coerceIn(0f, 1f))
                             }
                         }
                     }
                 }
-                if (part.length() != MODEL_BYTES) throw IOException("модель скачалась не целиком")
+                if (part.length() != model.bytes) throw IOException("модель скачалась не целиком")
                 if (!part.renameTo(target)) throw IOException("не удалось сохранить модель")
                 return@withContext
             } catch (e: IOException) {
                 // Обрыв связи — докачиваем с того же места (несколько раз).
                 if (++attempt >= 4) throw IOException("не удалось скачать модель: ${e.message}", e)
-                if (part.length() > MODEL_BYTES) part.delete()
+                if (part.length() > model.bytes) part.delete()
             }
         }
     }
@@ -315,25 +369,32 @@ class SpeechAligner(
         }
 
     private companion object {
-        const val MODEL_NAME = "wav2vec2-base-960h-q8.onnx"
+        /**
+         * Крупная модель wav2vec2-large-xlsr-53-english (квантованная, закреплённая версия). На 9 песнях
+         * JamendoLyrics с точной разметкой слов закраска на месте 79 % времени (маленькая wav2vec2-base — 67 %),
+         * и она лучше других слышит голос в роке и метале.
+         */
+        val MODEL = SpeechModel(
+            fileName = "wav2vec2-large-xlsr-53-english-q8.onnx",
+            url = "https://huggingface.co/Xenova/wav2vec2-large-xlsr-53-english/resolve/" +
+                "1069a135be5e7a72b173421acc29111b0763adf8/onnx/model_quantized.onnx",
+            bytes = 317_490_718L,
+            vocabulary = VoiceAlignment.Vocabulary.XLSR_ENGLISH,
+            minConfidence = 0.08f,
+        )
 
-        /** Модель Xenova/wav2vec2-base-960h (квантованная), закреплённая версия. */
-        const val MODEL_URL =
-            "https://huggingface.co/Xenova/wav2vec2-base-960h/resolve/a19f851b3d42865797e410752b4c570c871e4825/onnx/model_quantized.onnx"
-        const val MODEL_BYTES = 95_286_046L
+        /** Прежние модели — удаляются, чтобы не занимать место. */
+        val OLD_MODELS = listOf("wav2vec2-base-960h-q8.onnx")
 
         const val RATE = 16_000
         const val SAMPLES_PER_FRAME = 320
 
-        /** Звук строки: немного до её начала и чуть после начала следующей. */
-        const val PRE_MS = 500L
-        const val POST_MS = 300L
+        /** Нейросеть слушает кусками по 20 с, с запасом по 3 с с каждой стороны (кратно кадру). */
+        const val CHUNK_SAMPLES = 20 * RATE
+        const val CONTEXT_SAMPLES = 3 * RATE
 
         /** Если у строки нет следующей — сколько её слушать. */
         const val LAST_LINE_MS = 8_000L
-
-        /** Дольше строку не слушаем (длинный проигрыш после неё). */
-        const val MAX_LINE_MS = 20_000L
 
         const val THREADS = 4
         const val TIMEOUT_US = 10_000L

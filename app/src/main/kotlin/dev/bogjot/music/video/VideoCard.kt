@@ -1464,8 +1464,12 @@ class VideoCard(
             lyricsMainPaint.alpha = (lyricsAlpha * alpha).roundToInt().coerceIn(0, 255)
             canvas.save()
             canvas.scale(scale, scale, cx, cy)
-            drawLyricLines(canvas, main, text, lyricsMainPaint, mainTop + dy, chars)
-            drawWordInk(canvas, main, current, lyricsMainPaint, lyricsMainInk, mainTop + dy, chars, Sung.NOW, ms)
+            if (sungEffect) {
+                drawSungLine(canvas, main, current, lyricsMainPaint, lyricsMainInk, mainTop + dy, chars, ms, lyricsMainPaint.alpha)
+            } else {
+                drawLyricLines(canvas, main, text, lyricsMainPaint, mainTop + dy, chars)
+                drawWordInk(canvas, main, current, lyricsMainPaint, lyricsMainInk, mainTop + dy, chars, Sung.NOW, ms)
+            }
             canvas.restore()
         }
         canvas.restore()
@@ -1576,6 +1580,175 @@ class VideoCard(
                 ink.shader = null
             }
         }
+    }
+
+    // ---------- Поющееся слово (как в Apple Music) ----------
+
+    /** Подъём и свечение поющегося слова включены (нужна закраска). */
+    private val sungEffect: Boolean get() = lyricsLook.fill && lyricsLook.emphasis
+
+    /** Когда начинается и кончается каждое слово строки [i] (пары подряд). */
+    private val lyricWordWindows = HashMap<Int, LongArray>()
+
+    private fun wordWindows(i: Int): LongArray = lyricWordWindows.getOrPut(i) {
+        val timing = lineTiming(i)
+        val words = Karaoke.words(lyricLines[i].text)
+        LongArray(words.size * 2) { k ->
+            val r = words[k / 2]
+            if (k % 2 == 0) timing.timeAt(r.first.toFloat()) else timing.timeAt((r.last + 1).toFloat())
+        }
+    }
+
+    /** До какого момента у строки [i] ещё виден эффект (гаснет свечение последнего слова). */
+    private fun sungUntil(i: Int): Long {
+        val w = wordWindows(i)
+        return if (w.isEmpty()) 0L else w.last() + GLOW_FADE_MS.toLong()
+    }
+
+    private val glowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val glowFilters = HashMap<Int, BlurMaskFilter>()
+
+    /**
+     * Строка, которую поют, — по буквам: слово чуть поднимается, пока его поют; если слово тянут
+     * долго, его закрашенные буквы светятся и немного растут (свечение идёт вслед за закраской,
+     * сильнее всего — к концу слова) и после конца слова плавно гаснут. Как в Apple Music.
+     */
+    private fun drawSungLine(
+        canvas: Canvas,
+        layout: StaticLayout,
+        line: Int,
+        base: TextPaint,
+        ink: TextPaint,
+        top: Float,
+        chars: Int,
+        ms: Long,
+        inkAlpha: Int,
+    ) {
+        val text = lyricText(line)
+        val words = wordRanges(line)
+        val rawWords = Karaoke.words(lyricLines[line].text)
+        if (words.size != rawWords.size) {
+            drawLyricLines(canvas, layout, text, base, top, chars)
+            drawWordInk(canvas, layout, line, base, ink, top, chars, Sung.NOW, ms, inkAlpha)
+            return
+        }
+        val timing = lineTiming(line)
+        val position = timing.positionAt(ms)
+        val fractions = Karaoke.wordFractions(lyricLines[line].text, position)
+        val windows = wordWindows(line)
+        val marks = lyricLines[line].marks
+        val size = base.textSize
+        val pad = size * 0.15f
+        val glowRadius = (size * GLOW_RADIUS).roundToInt().coerceAtLeast(1)
+        val haloRadius = (size * HALO_RADIUS).roundToInt().coerceAtLeast(1)
+        val soft = if (lyricsLook.softFill) size * SOFT_EDGE else 0f
+        val t = ms.toFloat()
+        for ((w, range) in words.withIndex()) {
+            if (range.first >= chars) break
+            val start = windows[2 * w].toFloat()
+            val end = windows[2 * w + 1].toFloat()
+            val duration = end - start
+            // Подъём слова: пока поют — вверх, после конца — плавно на место.
+            val up = smooth((t - (start - LIFT_LEAD_MS)) / LIFT_RISE_MS)
+            val settle = 1f - smooth((t - end) / LIFT_SETTLE_MS)
+            val lift = size * LIFT * up * settle
+            // Долгое слово светится и растёт (сила — по длине слова).
+            val strength = if (duration >= EMPHASIS_MIN_MS) smooth((duration - EMPHASIS_MIN_MS) / (EMPHASIS_FULL_MS - EMPHASIS_MIN_MS)) else 0f
+            val fadeAfter = 1f - smooth((t - end) / GLOW_FADE_MS)
+            // Закраска слова и её край (мягкий край идёт вслед за местом закраски).
+            val own = marks[w]?.color
+            val color = own ?: lyricsLook.fillColor
+            val fraction = fractions.getOrElse(w) { 0f }
+            val first = range.first
+            val last = minOf(range.last + 1, chars, text.length)
+            val pos = first + (last - first) * fraction
+            for (l in layout.getLineForOffset(first)..layout.getLineForOffset(maxOf(first, last - 1))) {
+                val lineStart = layout.getLineStart(l)
+                val lineEnd = layout.getLineEnd(l)
+                val segStart = maxOf(first, lineStart)
+                val segEnd = minOf(last, lineEnd)
+                if (segEnd <= segStart) continue
+                val baseline = top + layout.getLineBaseline(l)
+                val lineTop = top + layout.getLineTop(l)
+                val lineBottom = top + layout.getLineBottom(l)
+                fun xAt(i: Int): Float = if (i >= lineEnd) layout.getLineRight(l) else layout.getPrimaryHorizontal(i)
+                // Край закраски в этой части слова.
+                val partial = pos > segStart && pos < segEnd
+                var edge = Float.MAX_VALUE
+                if (partial) {
+                    val whole = pos.toInt()
+                    val front = xAt(whole) + (xAt(whole + 1) - xAt(whole)) * (pos - whole)
+                    edge = front + soft * ((pos - segStart) / (segEnd - segStart))
+                }
+                for (i in segStart until segEnd) {
+                    if (text[i].isWhitespace()) continue
+                    val x0 = xAt(i)
+                    val x1 = xAt(i + 1)
+                    // Буква «загорается», когда до неё доходит закраска, и разгорается, пока слово тянут.
+                    var glow = 0f
+                    if (strength > 0f) {
+                        val lit = timing.timeAt(rawWords[w].first + (i - first) + 0.5f).toFloat()
+                        val grow = smooth((t - lit) / maxOf(GLOW_RISE_MS, duration * 0.6f))
+                        glow = strength * grow * fadeAfter
+                    }
+                    val dy = -(lift + size * EMPHASIS_LIFT * glow)
+                    val scale = 1f + EMPHASIS_SCALE * glow
+                    canvas.save()
+                    canvas.translate(0f, dy)
+                    if (scale != 1f) canvas.scale(scale, scale, LYRICS_PAD + (x0 + x1) / 2f, baseline)
+                    canvas.drawText(text, i, i + 1, LYRICS_PAD + x0, baseline, base)
+                    val filled = pos > i
+                    if (filled) {
+                        val right = if (partial) minOf(x1 + pad, edge) else x1 + pad
+                        if (right > x0 - pad) {
+                            val alpha = (inkAlpha * Color.alpha(color) / 255f).roundToInt().coerceIn(0, 255)
+                            if (glow > 0.01f) {
+                                // Свечение в два слоя: плотное у самих букв и широкое мягкое вокруг.
+                                glowPaint.set(ink)
+                                glowPaint.shader = null
+                                canvas.save()
+                                canvas.clipRect(
+                                    LYRICS_PAD + x0 - haloRadius * 2f, lineTop - haloRadius * 2f,
+                                    LYRICS_PAD + if (partial) minOf(x1 + haloRadius * 2f, edge) else x1 + haloRadius * 2f,
+                                    lineBottom + haloRadius * 2f,
+                                )
+                                for ((radius, strength) in listOf(haloRadius to HALO_ALPHA, glowRadius to GLOW_ALPHA)) {
+                                    glowPaint.color = color
+                                    glowPaint.alpha = (alpha * strength * glow).roundToInt().coerceIn(0, 255)
+                                    glowPaint.maskFilter = glowFilters.getOrPut(radius) {
+                                        BlurMaskFilter(radius.toFloat(), BlurMaskFilter.Blur.NORMAL)
+                                    }
+                                    canvas.drawText(text, i, i + 1, LYRICS_PAD + x0, baseline, glowPaint)
+                                }
+                                canvas.restore()
+                            }
+                            ink.color = color
+                            ink.alpha = alpha
+                            ink.shader = if (partial && soft > 0f) {
+                                LinearGradient(
+                                    LYRICS_PAD + edge - soft, 0f, LYRICS_PAD + edge, 0f,
+                                    color or 0xFF000000.toInt(), color and 0x00FFFFFF, Shader.TileMode.CLAMP,
+                                )
+                            } else {
+                                null
+                            }
+                            canvas.save()
+                            canvas.clipRect(LYRICS_PAD + x0 - pad, lineTop - pad * 2f, LYRICS_PAD + right, lineBottom + pad * 2f)
+                            canvas.drawText(text, i, i + 1, LYRICS_PAD + x0, baseline, ink)
+                            canvas.restore()
+                            ink.shader = null
+                        }
+                    }
+                    canvas.restore()
+                }
+            }
+        }
+    }
+
+    /** Плавный шаг: 0 до нуля, 1 после единицы, между ними — мягко. */
+    private fun smooth(x: Float): Float {
+        val c = x.coerceIn(0f, 1f)
+        return c * c * (3f - 2f * c)
     }
 
     // ---------- Точки в паузах ----------
@@ -1712,9 +1885,6 @@ class VideoCard(
             paint.alpha = (lyricsAlpha * baseA).roundToInt().coerceIn(0, 255)
             // Следующие строки чуть размыты — тем сильнее, чем дальше.
             val blur = if (d > 0.3f) (lyricsSize * FLOW_BLUR * min(d, 3f)).roundToInt() else 0
-            paint.maskFilter = if (blur > 0) blurFilters.getOrPut(blur) { BlurMaskFilter(blur.toFloat(), BlurMaskFilter.Blur.NORMAL) } else null
-            drawLyricLines(canvas, layout, lyricText(i), paint, top, Int.MAX_VALUE)
-            paint.maskFilter = null
             val sung = when {
                 k < cur -> Sung.DONE
                 k == cur -> Sung.NOW
@@ -1728,6 +1898,14 @@ class VideoCard(
                 fill && k < cur -> (lyricsAlpha * doneLayer).roundToInt()
                 else -> paint.alpha
             }
+            // Поющаяся строка (и только что спетая, пока гаснет свечение её последнего слова) — по буквам.
+            if (sungEffect && i >= 0 && (k == cur || (k == prev && ms < sungUntil(i)))) {
+                drawSungLine(canvas, layout, i, paint, lyricsMainInk, top, Int.MAX_VALUE, ms, inkAlpha)
+                continue
+            }
+            paint.maskFilter = if (blur > 0) blurFilters.getOrPut(blur) { BlurMaskFilter(blur.toFloat(), BlurMaskFilter.Blur.NORMAL) } else null
+            drawLyricLines(canvas, layout, lyricText(i), paint, top, Int.MAX_VALUE)
+            paint.maskFilter = null
             drawWordInk(canvas, layout, i, paint, lyricsMainInk, top, Int.MAX_VALUE, sung, ms, inkAlpha)
         }
     }
@@ -2296,6 +2474,26 @@ class VideoCard(
 
         /** Мягкий край закраски (доля размера шрифта). */
         private const val SOFT_EDGE = 0.45f
+
+        // Поющееся слово (замерено по видео Apple Music: «fates» тянут ~1 с — свечение почти вдвое ярче
+        // спетого слова, пик — к концу слова, гаснет за ~0,4 с; слово приподнимается на ~0,05 строки).
+        /** Подъём слова, пока его поют (доля размера шрифта). */
+        private const val LIFT = 0.025f
+        private const val LIFT_LEAD_MS = 60f
+        private const val LIFT_RISE_MS = 220f
+        private const val LIFT_SETTLE_MS = 380f
+        /** Слово длиннее этого начинает светиться; к EMPHASIS_FULL_MS — в полную силу. */
+        private const val EMPHASIS_MIN_MS = 600f
+        private const val EMPHASIS_FULL_MS = 1400f
+        private const val EMPHASIS_SCALE = 0.035f
+        private const val EMPHASIS_LIFT = 0.02f
+        /** Свечение: плотное у букв (GLOW) и широкое мягкое (HALO), в долях размера шрифта. */
+        private const val GLOW_RADIUS = 0.07f
+        private const val GLOW_ALPHA = 1f
+        private const val HALO_RADIUS = 0.24f
+        private const val HALO_ALPHA = 0.8f
+        private const val GLOW_RISE_MS = 300f
+        private const val GLOW_FADE_MS = 450f
 
         /** Точки в паузах: высота строки и радиус точки (доли размера шрифта), появление и исчезание. */
         private const val DOTS_HEIGHT = 0.9f

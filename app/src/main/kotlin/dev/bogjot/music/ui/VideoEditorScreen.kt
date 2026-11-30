@@ -870,6 +870,16 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                                 Pill("Чёткий", selected = !look.softFill) { style = style.copy(lyrics = look.copy(softFill = false)) }
                                 Pill("Мягкий", selected = look.softFill) { style = style.copy(lyrics = look.copy(softFill = true)) }
                             }
+                            Section(
+                                "Поющееся слово",
+                                hint = "Как в Apple Music: слово чуть поднимается, пока его поют, а долгие слова ещё и " +
+                                    "светятся и немного растут — по буквам, вслед за закраской.",
+                            ) {
+                                Pill("Обычно", selected = !look.emphasis) { style = style.copy(lyrics = look.copy(emphasis = false)) }
+                                Pill("Поднимается и светится", selected = look.emphasis) {
+                                    style = style.copy(lyrics = look.copy(emphasis = true))
+                                }
+                            }
                             Group("Цвет закраски")
                             ColorRow(look.fillColor, swatches) { style = style.copy(lyrics = look.copy(fillColor = it)) }
                         }
