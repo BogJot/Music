@@ -1,5 +1,9 @@
 package dev.bogjot.music.ui
 
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -13,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -106,6 +112,20 @@ fun LyricsEditor(
     var autoResult by remember { mutableStateOf<String?>(null) }
     var autoBefore by remember { mutableStateOf<List<KaraokeLine>?>(null) }
     var autoJob by remember { mutableStateOf<Job?>(null) }
+    // Акапелла (файл только с голосом), если человек её выбрал: ссылка и имя файла.
+    var acapella by remember { mutableStateOf<Uri?>(null) }
+    var acapellaName by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val acapellaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            acapella = uri
+            acapellaName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: "файл выбран"
+        }
+    }
     val scope = rememberCoroutineScope()
     val canAuto = aligner != null && song != null && songMs > 0 &&
         lines.any { it.timeMs != null && VoiceAlignment.tokens(it.text).size > 0 }
@@ -120,7 +140,7 @@ fun LyricsEditor(
         autoProgress = SpeechAligner.Progress("Начинаю…", 0f)
         autoJob = scope.launch {
             try {
-                val outcome = a.align(s, snapshot, segment.first, segment.last) { autoProgress = it }
+                val outcome = a.align(s, snapshot, segment.first, segment.last, acapella) { autoProgress = it }
                 if (outcome.aligned > 0) onChange(outcome.lines)
                 autoResult = when {
                     outcome.total == 0 -> "В выбранном отрезке нет строк с английскими словами и временем — размечать нечего."
@@ -134,6 +154,10 @@ fun LyricsEditor(
             } catch (e: CancellationException) {
                 autoBefore = null
                 throw e
+            } catch (e: SpeechAligner.AcapellaMismatch) {
+                autoBefore = null
+                autoResult = "Акапелла не совпала с песней: похоже, это другая запись или версия (другой темп, " +
+                    "вырезан или добавлен кусок). Попробуйте другой файл или разметку без акапеллы."
             } catch (e: Exception) {
                 autoBefore = null
                 autoResult = "Не получилось разметить: ${e.message ?: e.javaClass.simpleName}"
@@ -342,23 +366,52 @@ fun LyricsEditor(
             containerColor = AppColors.Card,
             title = { Text("Разметить по голосу?") },
             text = {
-                val mb = aligner?.downloadMb() ?: 0
-                Column {
+                val mb = aligner?.downloadMb(acapella != null) ?: 0
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Приложение само послушает песню и найдёт, когда звучит каждая буква, — закраска пойдёт точно как " +
-                        "поют: медленно на протяжных звуках, быстро на коротких. Сначала голос отделяется от музыки, " +
-                        "потом нейросеть слушает и голос, и песню. Работает для песен на английском; " +
+                        "поют: медленно на протяжных звуках, быстро на коротких. Сначала одна нейросеть отделяет голос от музыки, " +
+                        "потом другая его слушает. Работает для песен на английском; " +
                         "размечаются строки выбранного отрезка, их время тоже поправится. Отмеченное вручную время " +
                         "слогов в них заменится. Где голос не разобрать (хор, очень громкая музыка), останется закраска по слогам." +
                         if (mb == 0) "" else
                             "\n\nВ первый раз скачаются нейросети — $mb МБ (лучше по Wi-Fi).",
                 )
                 Text(
-                    "Отрезок в минуту разметится за 2–3 минуты, песня целиком — за 5–8. Можно свернуть окно.",
+                    if (acapella == null) "Отрезок в минуту разметится примерно за 2–4 минуты, песня целиком — за 6–10. Можно свернуть окно."
+                    else "С акапеллой голос отделять не нужно — разметка займёт пару минут.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AppColors.TextSecondary,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                Text(
+                    "Есть акапелла — файл, где только голос этой песни? С ней разметка точнее всего. " +
+                        "Если вступление у неё другой длины — не страшно, приложение само найдёт, где она совпадает с песней.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    Pill(if (acapella == null) "🎤 У меня есть акапелла" else "🎤 Другой файл", selected = acapella != null) {
+                        acapellaPicker.launch(arrayOf("audio/*"))
+                    }
+                    if (acapella != null) Pill("Убрать") {
+                        acapella = null
+                        acapellaName = null
+                    }
+                }
+                acapellaName?.let {
+                    Text(
+                        "Акапелла: $it",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 }
             },
             confirmButton = {

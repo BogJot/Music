@@ -67,4 +67,18 @@ class StreamingVoiceTest {
         assertTrue(abs(r.voice.size - 16_000) <= 2)
         assertEquals(r.voice.size, r.mix.size)
     }
+
+    @Test
+    fun withoutSeparatorOnlyTheSoundIsResampled() {
+        val x = tone(700.0, 48_000, 5.0)
+        val stream = StreamingVoice(null, 48_000, blockMs = 2_000, overlapMs = 500)
+        stream.add(x, x, x.size)
+        val r = stream.finish()
+        assertEquals(0, r.voice.size)
+        assertTrue(abs(r.mix.size - 80_000) <= 2)
+        val ref = Resampler.resample(x, 48_000, 16_000)
+        var worst = 0f
+        for (i in 400 until r.mix.size - 400) worst = maxOf(worst, abs(r.mix[i] - ref[i]))
+        assertTrue("worst $worst", worst < 0.01f)
+    }
 }

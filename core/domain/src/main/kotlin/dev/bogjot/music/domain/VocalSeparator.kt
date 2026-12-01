@@ -19,7 +19,7 @@ import kotlin.math.sqrt
 class VocalSeparator(
     private val vocals: Network,
     private val accompaniment: Network,
-) {
+) : VoiceSeparator {
     /**
      * Нейросеть Spleeter: [input] — громкость по частотам, размер 2 канала × [splits] кусков ×
      * [FRAMES] кадров × [BINS] частот (подряд, в таком порядке); результат — того же размера.
@@ -32,7 +32,7 @@ class VocalSeparator(
      * Голос из стерео-звука [left]/[right] (44,1 кГц, одинаковой длины): моно, среднее двух каналов,
      * та же длина и частота. [onProgress] — 0..1.
      */
-    fun separate(left: FloatArray, right: FloatArray, onProgress: (Float) -> Unit = {}): FloatArray {
+    override fun separate(left: FloatArray, right: FloatArray, onProgress: (Float) -> Unit): FloatArray {
         require(left.size == right.size)
         val n = left.size
         val frames = n / HOP + 1
