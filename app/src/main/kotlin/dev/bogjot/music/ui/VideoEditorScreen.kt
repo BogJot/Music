@@ -103,7 +103,9 @@ import dev.bogjot.music.video.VideoQuality
 import dev.bogjot.music.video.VideoSource
 import dev.bogjot.music.video.VideoStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -898,6 +900,32 @@ private fun VideoEditorScreen(source: VideoSource, main: MainViewModel, onClose:
                             Pill("Закрашивать слова", selected = look.fill) { style = style.copy(lyrics = look.copy(fill = true)) }
                         }
                         if (look.fill) {
+                            SliderRow(
+                                "Скорость закраски",
+                                look.fillSpeed,
+                                when {
+                                    abs(look.fillSpeed - 1f) < 0.01f -> "как поют"
+                                    look.fillSpeed < 1f -> "медленнее, ${percent(look.fillSpeed)}"
+                                    else -> "быстрее, ${percent(look.fillSpeed)}"
+                                },
+                                range = 0.4f..1.6f,
+                                description = "Влево — слова закрашиваются медленнее (но строка всё равно успевает " +
+                                    "закраситься до следующей), вправо — быстрее. Посередине — точно как поют",
+                            ) { v -> style = style.copy(lyrics = look.copy(fillSpeed = if (abs(v - 1f) < 0.04f) 1f else v)) }
+                            SliderRow(
+                                "Сдвиг закраски",
+                                look.fillShiftMs / 1000f,
+                                when {
+                                    look.fillShiftMs == 0 -> "вместе с голосом"
+                                    look.fillShiftMs > 0 -> "позже на ${"%.1f".format(look.fillShiftMs / 1000f)} с"
+                                    else -> "раньше на ${"%.1f".format(-look.fillShiftMs / 1000f)} с"
+                                },
+                                range = -0.6f..1f,
+                                description = "Если закраска обгоняет голос — сдвиньте вправо (позже), если отстаёт — влево",
+                            ) { v ->
+                                val ms = (v * 10).roundToInt() * 100
+                                style = style.copy(lyrics = look.copy(fillShiftMs = ms))
+                            }
                             Section("Край закраски", hint = "Мягкий — слово заливается с размытой границей, как в Apple Music.") {
                                 Pill("Чёткий", selected = !look.softFill) { style = style.copy(lyrics = look.copy(softFill = false)) }
                                 Pill("Мягкий", selected = look.softFill) { style = style.copy(lyrics = look.copy(softFill = true)) }
@@ -1344,16 +1372,18 @@ private fun LivePreview(
     videoVersion: Int,
     modifier: Modifier,
 ) {
-    var clockNs by remember { mutableLongStateOf(0L) }
+    // Время кадра считается здесь (звук спрашиваем только из главного потока), а рисует отдельный поток.
+    val clock = remember { PreviewClock() }
     LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
-        while (true) withFrameNanos { clockNs = it - start }
-    }
-    fun timeUs(): Long {
-        val durationUs = max(durationMs, 10_000L) * 1000
-        val startUs = durationUs * 3 / 10
-        // Играет отрезок — картинка идёт вместе со звуком (текст песни совпадает).
-        return songTimeMs()?.times(1000) ?: (startUs + (clockNs / 1000) % (durationUs - startUs))
+        while (true) withFrameNanos { now ->
+            val durationUs = max(durationMs, 10_000L) * 1000
+            val startUs = durationUs * 3 / 10
+            val loopUs = startUs + ((now - start) / 1000) % (durationUs - startUs)
+            // Играет отрезок — картинка идёт вместе со звуком (текст песни совпадает).
+            val song = songTimeMs()
+            clock.set(song?.times(1000) ?: loopUs, song != null)
+        }
     }
     val density = androidx.compose.ui.platform.LocalDensity.current
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
@@ -1376,28 +1406,85 @@ private fun LivePreview(
                     blurPx = card.backgroundBlurSigma * previewScale,
                     dim = card.backgroundDim,
                     grayscale = card.style.has(VideoEffect.BLACK_WHITE),
-                    scale = { card.backgroundScale(timeUs()) },
+                    scale = { card.backgroundScale(clock.nowUs()) },
                     crop = card.style.crop,
                     modifier = canvasModifier.clip(RoundedCornerShape(10.dp)),
                 )
             }
+            // Размер картинки превью: как на экране, но не больше [PREVIEW_MAX_SIDE] по длинной стороне.
+            val widthPx = with(density) { previewWidth.toPx() }
+            val fit = minOf(1f, PREVIEW_MAX_SIDE / maxOf(widthPx, widthPx / ratio))
+            val bitmapW = (widthPx * fit).roundToInt().coerceAtLeast(16)
+            val bitmapH = (widthPx * fit / ratio).roundToInt().coerceAtLeast(16)
+            var shown by remember { mutableStateOf<Bitmap?>(null) }
+            var shownVersion by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(scene, bitmapW, bitmapH) {
+                withContext(PreviewRender.dispatcher) {
+                    // Три картинки по кругу: одну показывают, в другую рисуем, третья — запас.
+                    val buffers = Array(3) { Bitmap.createBitmap(bitmapW, bitmapH, Bitmap.Config.ARGB_8888) }
+                    var next = 0
+                    val sx = bitmapW.toFloat() / scene.card.frameWidth
+                    val sy = bitmapH.toFloat() / scene.card.frameHeight
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val began = System.nanoTime()
+                        val target = buffers[next]
+                        val canvas = android.graphics.Canvas(target)
+                        canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                        canvas.scale(sx, sy)
+                        // Ошибка рисования не должна закрывать приложение — просто пропускаем кадр.
+                        try {
+                            scene.card.drawFrame(canvas, clock.nowUs(), scene.background, scene.cardLayer)
+                        } catch (e: Exception) {
+                            android.util.Log.w("VideoPreview", "кадр превью не нарисовался", e)
+                        }
+                        withContext(Dispatchers.Main) {
+                            shown = target
+                            shownVersion++
+                        }
+                        next = (next + 1) % buffers.size
+                        // Не чаще [PREVIEW_RENDER_FPS] кадров в секунду — телефону хватит сил на остальное.
+                        val spentMs = (System.nanoTime() - began) / 1_000_000
+                        val wait = 1000L / PREVIEW_RENDER_FPS - spentMs
+                        if (wait > 0) delay(wait)
+                    }
+                }
+            }
             Canvas(canvasModifier.clip(RoundedCornerShape(10.dp))) {
-                val timeUs = timeUs()
+                @Suppress("UNUSED_EXPRESSION") shownVersion
+                val bitmap = shown ?: return@Canvas
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
-                    val saved = native.save()
-                    native.scale(size.width / scene.card.frameWidth, size.height / scene.card.frameHeight)
-                    // Ошибка рисования не должна закрывать приложение — просто пропускаем кадр.
-                    try {
-                        scene.card.drawFrame(native, timeUs, scene.background, scene.cardLayer)
-                    } catch (e: Exception) {
-                        android.util.Log.w("VideoPreview", "кадр превью не нарисовался", e)
-                    }
-                    native.restoreToCount(saved)
+                    native.drawBitmap(
+                        bitmap,
+                        null,
+                        android.graphics.RectF(0f, 0f, size.width, size.height),
+                        PreviewRender.paint,
+                    )
                 }
             }
         }
     }
+}
+
+/** Время превью: последний замер из главного потока и когда он сделан (между замерами — вперёд по часам). */
+private class PreviewClock {
+    @Volatile private var timeUs = 0L
+    @Volatile private var atNs = System.nanoTime()
+
+    fun set(us: Long, @Suppress("UNUSED_PARAMETER") playing: Boolean) {
+        timeUs = us
+        atNs = System.nanoTime()
+    }
+
+    fun nowUs(): Long = timeUs + (System.nanoTime() - atNs) / 1000
+}
+
+/** Отдельный поток рисования превью. */
+private object PreviewRender {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 }
 
 // ---------- Цвета и рисование ----------
@@ -1742,6 +1829,10 @@ private const val MIN_STEP = 0.004f
 
 private const val PREVIEW_FPS = 30
 private const val PREVIEW_BARS = 48
+
+/** Превью рисуется в отдельном потоке: не больше стольких кадров в секунду и не крупнее (px по длинной стороне). */
+private const val PREVIEW_RENDER_FPS = 30
+private const val PREVIEW_MAX_SIDE = 1100f
 private const val DEFAULT_DURATION_MS = 200_000L
 
 /** Найденный текст → строки для видео (у текста без привязки ко времени время не задано). */

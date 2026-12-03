@@ -192,6 +192,10 @@ data class LyricsSettings(
      * светятся и немного растут — по буквам, вслед за закраской, а потом свечение гаснет.
      */
     val emphasis: Boolean = false,
+    /** Скорость закраски: 1 — как поют, меньше — медленнее (но строка успевает закраситься до следующей). */
+    val fillSpeed: Float = 1f,
+    /** Сдвиг закраски, мс: больше нуля — позже голоса, меньше — раньше. */
+    val fillShiftMs: Int = 0,
 )
 
 /** Дополнительные эффекты (можно несколько). Всё плавное — без вспышек и тряски. */
@@ -514,6 +518,8 @@ class VideoStyleStore(private val context: Context) {
                 softFill = prefs.getBoolean("lyrics_soft_fill", dl.softFill),
                 dots = prefs.getBoolean("lyrics_dots", dl.dots),
                 emphasis = prefs.getBoolean("lyrics_emphasis", dl.emphasis),
+                fillSpeed = prefs.getFloat("lyrics_fill_speed", dl.fillSpeed),
+                fillShiftMs = prefs.getInt("lyrics_fill_shift", dl.fillShiftMs),
             ),
             pulses = if (prefs.contains("pulses")) {
                 PulseSource.parse(prefs.getString("pulses", null))
@@ -609,6 +615,8 @@ class VideoStyleStore(private val context: Context) {
             .putBoolean("lyrics_soft_fill", style.lyrics.softFill)
             .putBoolean("lyrics_dots", style.lyrics.dots)
             .putBoolean("lyrics_emphasis", style.lyrics.emphasis)
+            .putFloat("lyrics_fill_speed", style.lyrics.fillSpeed)
+            .putInt("lyrics_fill_shift", style.lyrics.fillShiftMs)
             .putString("pulses", PulseSource.format(style.pulses))
             .putString("bars", style.bars.name)
             .putString("bars_color", style.barsColor.name)

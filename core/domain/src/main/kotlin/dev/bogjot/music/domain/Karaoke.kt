@@ -114,8 +114,30 @@ class LineTiming(private val ms: LongArray, private val pos: FloatArray) {
         return ms.last()
     }
 
+    /**
+     * Та же закраска, но со скоростью [speed] (0,5 — вдвое медленнее, 2 — вдвое быстрее) и сдвигом
+     * [shiftMs] (больше нуля — позже). Строка всё равно закрашивается до [limitMs] (начала следующей
+     * строки): медленнее, чем позволяет место до неё, не станет — иначе слова не успеют закраситься.
+     */
+    fun adjusted(speed: Float, shiftMs: Long, limitMs: Long?): LineTiming {
+        if (ms.isEmpty() || (speed == 1f && shiftMs == 0L)) return this
+        val k = speed.coerceIn(0.1f, 10f)
+        val start = ms[0] + shiftMs
+        val out = LongArray(ms.size) { start + ((ms[it] - ms[0]) / k).toLong() }
+        val cap = limitMs?.minus(LIMIT_GAP_MS)
+        if (cap != null && out.last() > cap && cap > start) {
+            val have = (out.last() - start).toDouble()
+            val room = (cap - start).toDouble()
+            for (i in out.indices) out[i] = start + ((out[i] - start) * room / have).toLong()
+        }
+        return LineTiming(out, pos)
+    }
+
     companion object {
         val EMPTY = LineTiming(LongArray(0), FloatArray(0))
+
+        /** Закраска кончается хотя бы на столько раньше следующей строки. */
+        private const val LIMIT_GAP_MS = 80L
     }
 }
 

@@ -1305,7 +1305,11 @@ class VideoCard(
 
     /** Закраска строки [i] во времени — до какой буквы она дошла (по слогам и отметкам). */
     private fun lineTiming(i: Int): LineTiming =
-        lyricTimings.getOrPut(i) { Karaoke.lineTiming(lyricLines[i], lyricLines.getOrNull(i + 1)?.timeMs, songTempo) }
+        lyricTimings.getOrPut(i) {
+            val next = lyricLines.getOrNull(i + 1)?.timeMs
+            Karaoke.lineTiming(lyricLines[i], next, songTempo)
+                .adjusted(lyricsLook.fillSpeed, lyricsLook.fillShiftMs.toLong(), next)
+        }
 
     /** Темп песни (мс на слог) — по нему оценивается время строк без разметки. */
     private val songTempo: Long by lazy { Karaoke.songTempo(lyricLines) }
@@ -1906,11 +1910,51 @@ class VideoCard(
                 drawSungLine(canvas, layout, i, paint, lyricsMainInk, top, Int.MAX_VALUE, ms, inkAlpha)
                 continue
             }
-            paint.maskFilter = if (blur > 0) blurFilters.getOrPut(blur) { BlurMaskFilter(blur.toFloat(), BlurMaskFilter.Blur.NORMAL) } else null
-            drawLyricLines(canvas, layout, lyricText(i), paint, top, Int.MAX_VALUE)
-            paint.maskFilter = null
+            if (blur > 0) {
+                drawBlurredLine(canvas, layout, i, paint, top, blur)
+            } else {
+                drawLyricLines(canvas, layout, lyricText(i), paint, top, Int.MAX_VALUE)
+            }
             drawWordInk(canvas, layout, i, paint, lyricsMainInk, top, Int.MAX_VALUE, sung, ms, inkAlpha)
         }
+    }
+
+    /**
+     * Размытые строки — готовыми картинками: размывать текст заново на каждом кадре очень медленно
+     * (из-за этого тормозили и превью, и запись видео). Ключ — строка и сила размытия (шаг [BLUR_STEP]).
+     */
+    private val blurredLines = object : LinkedHashMap<Long, Bitmap>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Bitmap>): Boolean {
+            if (size <= MAX_BLURRED_LINES) return false
+            eldest.value.recycle()
+            return true
+        }
+    }
+    private val blurredPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private fun drawBlurredLine(canvas: Canvas, layout: StaticLayout, i: Int, paint: TextPaint, top: Float, blur: Int) {
+        val radius = ((blur + BLUR_STEP / 2) / BLUR_STEP * BLUR_STEP).coerceAtLeast(BLUR_STEP)
+        val pad = radius * 3
+        val key = i.toLong() * 4096 + radius
+        val bitmap = blurredLines.getOrPut(key) {
+            val text = lyricText(i)
+            val b = Bitmap.createBitmap(max(1, layout.width + 2 * pad), max(1, layout.height + 2 * pad), Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            val alpha = paint.alpha
+            paint.alpha = 255
+            paint.maskFilter = blurFilters.getOrPut(radius) { BlurMaskFilter(radius.toFloat(), BlurMaskFilter.Blur.NORMAL) }
+            for (k in 0 until layout.lineCount) {
+                val start = layout.getLineStart(k)
+                val end = minOf(layout.getLineEnd(k), text.length)
+                if (end <= start) continue
+                c.drawText(text, start, end, pad + layout.getLineLeft(k), pad + layout.getLineBaseline(k).toFloat(), paint)
+            }
+            paint.maskFilter = null
+            paint.alpha = alpha
+            b
+        }
+        blurredPaint.alpha = paint.alpha
+        canvas.drawBitmap(bitmap, (LYRICS_PAD - pad).toFloat(), top - pad, blurredPaint)
     }
 
     private val edgeFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
@@ -2472,6 +2516,10 @@ class VideoCard(
         private const val FLOW_FADE = 0.88f
         /** Размытие следующих строк (доля размера шрифта на каждую строку вперёд, до трёх). */
         private const val FLOW_BLUR = 0.022f
+
+        /** Размытые строки-картинки: шаг силы размытия (px) и сколько держать. */
+        private const val BLUR_STEP = 2
+        private const val MAX_BLURRED_LINES = 24
         private const val EDGE_FADE_TOP = 0.1f
         private const val EDGE_FADE_BOTTOM = 0.16f
 

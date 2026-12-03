@@ -188,6 +188,27 @@ class KaraokeTest {
     }
 
     @Test
+    fun fillSpeedAndShift() {
+        val line = KaraokeLine(10_000, "one two three four")
+        val t = Karaoke.lineTiming(line, 20_000)
+        val end = t.endMs - 10_000
+        // Вдвое медленнее: середина строки — вдвое позже, но не дальше следующей строки.
+        val slow = t.adjusted(0.5f, 0, 20_000)
+        assertEquals(10_000L + minOf(end * 2, 20_000 - 80 - 10_000), slow.endMs)
+        assertTrue(slow.positionAt(10_000 + end / 2) < t.positionAt(10_000 + end / 2))
+        // Быстрее — кончается раньше.
+        assertTrue(t.adjusted(1.5f, 0, 20_000).endMs < t.endMs)
+        // Сдвиг на 300 мс позже: всё то же, только позже.
+        val later = t.adjusted(1f, 300, 20_000)
+        assertEquals(t.positionAt(12_000), later.positionAt(12_300), 1e-3f)
+        // Без изменений — тот же объект.
+        assertTrue(t.adjusted(1f, 0, 20_000) === t)
+        // Сильно медленнее при близкой следующей строке — укладывается до неё.
+        val tight = Karaoke.lineTiming(KaraokeLine(0, "a b c d e f"), 2_000)
+        assertTrue(tight.adjusted(0.5f, 0, 2_000).endMs <= 2_000 - 80)
+    }
+
+    @Test
     fun tempoFollowsTheSong() {
         fun song(msPerSyllable: Long) = (0 until 12).map { KaraokeLine(it * 8 * msPerSyllable, "one two three four") }
         // 5 слогов на строку... «one two three four» — 4 слога; промежуток 8×темп/4 слогов → темп×2
