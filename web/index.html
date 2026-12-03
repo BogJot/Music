@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<title>Music</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%237c3aed'/%3E%3Cpath d='M26 44a6 6 0 1 1-4-5.7V18l20-4v24a6 6 0 1 1-4-5.7V20l-12 2.4Z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="logo">♪ Music</div>
+  <nav class="tabs">
+    <button class="tab active" data-view="music">Музыка</button>
+    <button class="tab" data-view="video">Видео с текстом</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ---------- Музыка ---------- -->
+  <section id="view-music" class="view active">
+    <div class="music-layout">
+      <div class="library">
+        <div class="lib-actions">
+          <label class="btn primary">＋ Добавить песни<input id="file-input" type="file" accept="audio/*" multiple hidden></label>
+          <button class="btn" id="add-link">▶ Ссылка YouTube</button>
+        </div>
+        <input id="lib-search" class="search" type="search" placeholder="Поиск в моей музыке">
+        <div id="drop-hint" class="hint">Перетащите сюда аудиофайлы (mp3, m4a, ogg, wav, flac) или нажмите «Добавить песни». Песни хранятся только в этом браузере.</div>
+        <ul id="lib-list" class="lib-list"></ul>
+      </div>
+      <div class="lyrics-panel">
+        <div class="now">
+          <img id="now-cover" alt="" class="cover">
+          <div class="now-text">
+            <div id="now-title" class="now-title">Ничего не играет</div>
+            <div id="now-artist" class="now-artist"></div>
+            <div id="lyrics-status" class="small"></div>
+          </div>
+        </div>
+        <div id="lyrics-box" class="lyrics-box"></div>
+        <div class="lyrics-actions">
+          <button class="btn small-btn" id="lyrics-find">🔎 Найти текст</button>
+          <button class="btn small-btn" id="lyrics-paste">✎ Свой текст</button>
+          <button class="btn small-btn" id="to-video">🎬 Сделать видео</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ---------- Видео ---------- -->
+  <section id="view-video" class="view">
+    <div class="video-layout">
+      <div class="stage">
+        <canvas id="stage" width="1080" height="1920"></canvas>
+        <div class="stage-controls">
+          <button class="btn primary" id="v-play">▶ Смотреть</button>
+          <span id="v-time" class="small"></span>
+        </div>
+        <div class="stage-export">
+          <button class="btn primary" id="v-export">⬇ Сохранить видео</button>
+          <div id="v-export-status" class="small"></div>
+        </div>
+      </div>
+      <div class="settings" id="v-settings">
+        <div class="group">
+          <div class="group-title">Песня</div>
+          <div id="v-song" class="small">Выберите песню во вкладке «Музыка» и нажмите «🎬 Сделать видео» — или откройте файл:</div>
+          <label class="btn">Открыть аудиофайл<input id="v-file" type="file" accept="audio/*" hidden></label>
+          <label class="btn">Своя обложка<input id="v-cover" type="file" accept="image/*" hidden></label>
+        </div>
+        <div class="group">
+          <div class="group-title">Отрезок</div>
+          <div class="row"><span>Начало</span><input id="v-from" type="range" min="0" max="1" step="0.001" value="0"><span id="v-from-l" class="val"></span></div>
+          <div class="row"><span>Конец</span><input id="v-to" type="range" min="0" max="1" step="0.001" value="1"><span id="v-to-l" class="val"></span></div>
+        </div>
+        <div class="group">
+          <div class="group-title">Формат</div>
+          <div class="pills" data-key="format">
+            <button data-v="vertical">9:16</button><button data-v="square">1:1</button><button data-v="horizontal">16:9</button>
+          </div>
+        </div>
+        <div class="group">
+          <div class="group-title">Вид</div>
+          <div class="pills" data-key="layout">
+            <button data-v="left">Обложка слева, текст справа</button><button data-v="center">Обложка по центру</button><button data-v="lyrics">Только текст</button>
+          </div>
+        </div>
+        <div class="group">
+          <div class="group-title">Фон</div>
+          <div class="pills" data-key="background">
+            <button data-v="flow">Переливы обложки</button><button data-v="cover">Размытая обложка</button><button data-v="color">Цвет</button>
+          </div>
+          <div class="row"><span>Цвет фона</span><input id="v-bgcolor" type="color" value="#1e1b4b"></div>
+          <div class="row"><span>Затемнение</span><input data-num="dim" type="range" min="0" max="0.9" step="0.01"><span class="val" data-val="dim"></span></div>
+        </div>
+        <div class="group">
+          <div class="group-title">Текст песни</div>
+          <div class="row"><span>Размер</span><input data-num="textSize" type="range" min="0.6" max="1.5" step="0.01"><span class="val" data-val="textSize"></span></div>
+          <div class="row"><span>Цвет закраски</span><input id="v-fillcolor" type="color" value="#ffffff"></div>
+          <div class="pills" data-key="softFill"><button data-v="true">Мягкий край</button><button data-v="false">Чёткий край</button></div>
+          <div class="pills" data-key="emphasis"><button data-v="true">Слово поднимается и светится</button><button data-v="false">Обычно</button></div>
+        </div>
+        <div class="group">
+          <div class="group-title">Закраска</div>
+          <div class="desc">Влево — медленнее (строка всё равно успеет закраситься до следующей), вправо — быстрее.</div>
+          <div class="row"><span>Скорость</span><input data-num="fillSpeed" type="range" min="0.4" max="1.6" step="0.01"><span class="val" data-val="fillSpeed"></span></div>
+          <div class="desc">Если закраска обгоняет голос — вправо (позже), если отстаёт — влево.</div>
+          <div class="row"><span>Сдвиг</span><input data-num="fillShift" type="range" min="-600" max="1000" step="100"><span class="val" data-val="fillShift"></span></div>
+          <div class="desc">Весь текст раньше или позже (если строки появляются не вовремя).</div>
+          <div class="row"><span>Сдвиг строк</span><input data-num="lineShift" type="range" min="-3000" max="3000" step="100"><span class="val" data-val="lineShift"></span></div>
+        </div>
+        <div class="group">
+          <div class="group-title">Музыка</div>
+          <div class="pills" data-key="bars"><button data-v="true">Полоски под музыку</button><button data-v="false">Без полосок</button></div>
+          <div class="pills" data-key="pulse"><button data-v="true">Обложка дышит на басах</button><button data-v="false">Стоит</button></div>
+        </div>
+        <div class="group">
+          <div class="group-title">Качество</div>
+          <div class="pills" data-key="quality"><button data-v="hd">1080p</button><button data-v="sd">720p (быстрее)</button></div>
+        </div>
+        <button class="btn" id="v-reset">Сбросить вид</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="player" id="player">
+  <img id="p-cover" class="p-cover" alt="">
+  <div class="p-info"><div id="p-title" class="p-title">—</div><div id="p-artist" class="p-artist"></div></div>
+  <div class="p-controls">
+    <button id="p-shuffle" title="Перемешать">🔀</button>
+    <button id="p-prev" title="Назад">⏮</button>
+    <button id="p-play" class="p-play" title="Играть">▶</button>
+    <button id="p-next" title="Вперёд">⏭</button>
+    <button id="p-repeat" title="Повтор">🔁</button>
+  </div>
+  <div class="p-seek"><span id="p-pos">0:00</span><input id="p-progress" type="range" min="0" max="1000" value="0"><span id="p-dur">0:00</span></div>
+  <input id="p-volume" class="p-volume" type="range" min="0" max="1" step="0.01" value="1" title="Громкость">
+</footer>
+
+<div id="yt-holder" class="yt-holder"><div id="yt"></div></div>
+
+<dialog id="dlg">
+  <form method="dialog" class="dlg">
+    <div id="dlg-title" class="dlg-title"></div>
+    <div id="dlg-body"></div>
+    <div class="dlg-buttons"><button value="cancel" class="btn">Отмена</button><button value="ok" id="dlg-ok" class="btn primary">Готово</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
