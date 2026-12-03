@@ -25,8 +25,12 @@
         <div class="lib-actions">
           <label class="btn primary">＋ Добавить песни<input id="file-input" type="file" accept="audio/*" multiple hidden></label>
           <button class="btn" id="add-link">▶ Ссылка YouTube</button>
+          <button class="btn" id="add-google">G Мои плейлисты</button>
         </div>
-        <input id="lib-search" class="search" type="search" placeholder="Поиск в моей музыке">
+        <div class="lib-filter-row">
+          <select id="lib-filter" class="search"><option value="">Вся музыка</option></select>
+          <input id="lib-search" class="search" type="search" placeholder="Поиск в моей музыке">
+        </div>
         <div id="drop-hint" class="hint">Перетащите сюда аудиофайлы (mp3, m4a, ogg, wav, flac) или нажмите «Добавить песни». Песни хранятся только в этом браузере.</div>
         <ul id="lib-list" class="lib-list"></ul>
       </div>

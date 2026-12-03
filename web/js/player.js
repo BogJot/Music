@@ -63,6 +63,7 @@ export class Player extends EventTarget {
             playerVars: { autoplay: autoplay ? 1 : 0, playsinline: 1, rel: 0 },
             events: {
               onReady: () => { this.yt.setVolume(this.volume * 100); ok(); },
+              onError: () => this.emit('ended'), // видео нельзя встроить или удалено — следующая
               onStateChange: e => { if (e.data === YT.PlayerState.ENDED) this.emit('ended'); else this.emit('state'); },
             },
           });

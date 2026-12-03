@@ -4,6 +4,7 @@ import { Player, formatTime } from './player.js';
 import { findLyrics, searchLyrics, findCover } from './lyrics.js';
 import { lineTiming, songTempo, words, parseLrc, parseTtml, plainLines } from './karaoke.js';
 import { VideoTab } from './video.js';
+import * as gyt from './google.js';
 
 const $ = id => document.getElementById(id);
 const player = new Player();
@@ -75,10 +76,21 @@ async function load() {
 
 function visible() {
   const q = $('lib-search').value.trim().toLowerCase();
-  return q ? tracks.filter(t => `${t.title} ${t.artist}`.toLowerCase().includes(q)) : tracks;
+  const pl = $('lib-filter').value;
+  return tracks.filter(t => (!pl || t.playlists?.includes(pl)) && (!q || `${t.title} ${t.artist}`.toLowerCase().includes(q)));
+}
+
+function renderFilter() {
+  const names = [...new Set(tracks.flatMap(t => t.playlists || []))].sort((a, b) => a.localeCompare(b));
+  const sel = $('lib-filter'), cur = sel.value;
+  sel.replaceChildren(el('option', { value: '', textContent: `Вся музыка (${tracks.length})` }),
+    ...names.map(n => el('option', { value: n, textContent: `${n} (${tracks.filter(t => t.playlists?.includes(n)).length})` })));
+  sel.value = names.includes(cur) ? cur : '';
+  sel.hidden = !names.length;
 }
 
 function renderLibrary() {
+  renderFilter();
   const list = visible();
   $('drop-hint').hidden = tracks.length > 0;
   $('lib-list').replaceChildren(...list.map(t => {
@@ -121,6 +133,7 @@ async function addFiles(files) {
 
 $('file-input').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
 $('lib-search').oninput = renderLibrary;
+$('lib-filter').onchange = () => { renderLibrary(); makeOrder(); };
 document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
 document.addEventListener('drop', e => {
@@ -142,6 +155,74 @@ $('add-link').onclick = async () => {
   tracks.push(t);
   renderLibrary();
   select(t, true);
+};
+
+// ---------- Плейлисты из аккаунта Google (YouTube / YouTube Music) ----------
+const ORIGIN = location.origin;
+async function setupGoogle() {
+  const input = el('input', { className: 'search', placeholder: '1234567890-abc….apps.googleusercontent.com', value: gyt.clientId() });
+  const steps = el('ol', { className: 'steps' });
+  steps.innerHTML = `
+    <li>Откройте <a href="https://console.cloud.google.com/projectcreate" target="_blank">console.cloud.google.com/projectcreate</a>, имя проекта — <code>music-site</code> → «Create». Дождитесь, пока проект создастся, и выберите его вверху.</li>
+    <li>Откройте <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank">страницу YouTube Data API v3</a> → «Enable».</li>
+    <li>Откройте <a href="https://console.cloud.google.com/auth/overview" target="_blank">Google Auth Platform</a> → «Get started»: App name — <code>Music</code>, почта — ваша → Next → Audience: <b>External</b> → Next → почта ещё раз → Next → галочка → «Create».</li>
+    <li>Слева «Audience» → внизу «Test users» → «Add users» → ваша почта Gmail → «Save».</li>
+    <li>Слева «Clients» → «Create client» → Application type: <b>Web application</b> → в «Authorized JavaScript origins» нажмите «Add URI» и вставьте <code>${ORIGIN}</code> → «Create».</li>
+    <li>Скопируйте <b>Client ID</b> (длинный, кончается на <code>.apps.googleusercontent.com</code>) и вставьте ниже.</li>`;
+  const note = el('div', { className: 'small', textContent: 'Это делается один раз. При входе Google скажет «приложение не проверено» — это ваше же приложение: «Продолжить». Сайт только читает список плейлистов, ничего не меняет.' });
+  if (!await ask('Подключить аккаунт Google', [steps, input, note], 'Сохранить')) return false;
+  const id = input.value.trim();
+  if (!/\.apps\.googleusercontent\.com$/.test(id)) { await ask('Это не Client ID', el('div', { textContent: 'Он должен заканчиваться на .apps.googleusercontent.com' }), ''); return false; }
+  gyt.setClientId(id);
+  return true;
+}
+
+$('add-google').onclick = async () => {
+  if (!gyt.clientId() && !await setupGoogle()) return;
+    let playlists;
+  try {
+    await gyt.signIn();
+    playlists = await gyt.myPlaylists();
+  } catch (e) {
+    const again = el('button', { className: 'btn', type: 'button', textContent: 'Поменять Client ID' });
+    again.onclick = () => { dlg.close(); setTimeout(async () => { if (await setupGoogle()) $('add-google').click(); }, 0); };
+    await ask('Не получилось', [el('div', { textContent: e.message }), again], '');
+    return;
+  }
+  const checks = el('div', { className: 'checks' }, ...playlists.map(p => el('label', {},
+    (() => { const c = el('input', { type: 'checkbox', value: p.id }); c.dataset.title = p.title; return c; })(),
+    el('span', { textContent: p.title }), el('span', { className: 'small', textContent: p.count != null ? `${p.count}` : '' }))));
+  if (!await ask('Какие плейлисты добавить?', [checks, el('div', { className: 'small', textContent: 'Песни будут играть через плеер YouTube (нужен интернет). Видео с текстом из них сделать нельзя — для этого нужен аудиофайл.' })], 'Добавить')) return;
+  const chosen = [...checks.querySelectorAll('input:checked')];
+  if (!chosen.length) return;
+  const hint = $('drop-hint');
+  hint.hidden = false;
+  let added = 0;
+  const byVideo = new Map(tracks.filter(t => t.videoId).map(t => [t.videoId, t]));
+  try {
+    for (const c of chosen) {
+      const name = c.dataset.title;
+      hint.textContent = `«${name}»: загружаю список…`;
+      const songs = await gyt.playlistSongs(c.value, n => { hint.textContent = `«${name}»: ${n} песен…`; });
+      for (const s of songs) {
+        let t = byVideo.get(s.videoId);
+        if (!t) {
+          t = { id: crypto.randomUUID(), kind: 'youtube', videoId: s.videoId, title: s.title, artist: s.artist, duration: null, cover: null, coverUrl: s.coverUrl, added: Date.now() + added, playlists: [] };
+          tracks.push(t); byVideo.set(s.videoId, t); added++;
+        }
+        t.playlists = [...new Set([...(t.playlists || []), name])];
+        await saveTrack(t);
+      }
+    }
+  } catch (e) {
+    await ask('Не всё добавилось', el('div', { textContent: e.message }), '');
+  }
+  hint.textContent = `Готово: новых песен — ${added}.`;
+  setTimeout(() => { hint.hidden = tracks.length > 0; }, 4000);
+  renderLibrary();
+  if (chosen.length === 1) $('lib-filter').value = chosen[0].dataset.title;
+  renderLibrary();
+  makeOrder();
 };
 
 // ---------- Очередь ----------
