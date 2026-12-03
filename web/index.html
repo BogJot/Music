@@ -154,6 +154,13 @@
   </form>
 </dialog>
 
+<div id="crash" class="crash" hidden></div>
+<script>
+  // Если что-то сломалось — показать, а не молчать.
+  function showCrash(m) { const c = document.getElementById('crash'); c.hidden = false; c.textContent = 'Ошибка: ' + m + ' — обновите страницу (Ctrl+F5). Если не помогло, пришлите этот текст.'; }
+  addEventListener('error', e => { if (e.message) { if (e.message !== 'Script error.') showCrash(e.message); } else if (e.target && e.target.tagName === 'SCRIPT') showCrash('не загрузился ' + e.target.src); }, true);
+  addEventListener('unhandledrejection', e => { const m = (e.reason && e.reason.message) || String(e.reason); if (!/play\(\)|interrupted|AbortError/i.test(m)) showCrash(m); });
+</script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

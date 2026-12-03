@@ -100,3 +100,4 @@ body.exporting .settings { opacity:.5; pointer-events:none; }
 .steps { padding-left:20px; line-height:1.55; font-size:14px; max-height:46vh; overflow:auto; }
 .steps code { background:var(--chip); padding:1px 5px; border-radius:5px; user-select:all; }
 .steps a { color:#a78bfa; }
+.crash { position:fixed; left:12px; right:12px; top:12px; z-index:100; background:#7f1d1d; color:#fff; padding:10px 14px; border-radius:10px; font-size:14px; }
