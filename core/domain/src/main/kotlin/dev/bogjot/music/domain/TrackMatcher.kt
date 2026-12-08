@@ -76,6 +76,7 @@ class TrackMatcher(private val search: SearchProvider) {
             "live", "cover", "remix", "karaoke", "instrumental", "inst", "instrumentals", "minus",
             "backing track", "off vocal", "acapella", "a cappella", "without vocals", "no vocals",
             "sped up", "slowed", "nightcore", "8d", "acoustic", "reverb", "bass boosted", "piano version",
+            "remake", "edit", "bootleg", "rework", "mashup", "flip", "hardstyle", "phonk", "vip mix", "extended mix",
             "концерт", "кавер", "караоке", "минус", "минусовка", "без слов", "инструментал", "ремикс",
         )
 
