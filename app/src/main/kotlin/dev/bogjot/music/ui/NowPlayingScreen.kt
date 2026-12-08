@@ -52,6 +52,10 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
     val player = main.player
     val nav = LocalNavigator.current
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var showSound by rememberSaveable { mutableStateOf(false) }
+    val sound by main.playbackSettings.values.collectAsStateWithLifecycle()
+    val soundChanged = sound.bassDb > 0f || sound.speed != 1f || (!sound.pitchWithSpeed && sound.pitchSemitones != 0f)
+    if (showSound) SoundEffectsSheet(main.playbackSettings) { showSound = false }
     // Очередь можно переставлять пальцем; плееру сообщаем, когда палец отпущен.
     val listState = rememberLazyListState()
     var queue by remember(state.queue) { mutableStateOf(state.queue) }
@@ -80,6 +84,10 @@ fun NowPlayingScreen(state: PlayerUiState, main: MainViewModel, onClose: () -> U
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center,
                 )
+                // Басс-буст, скорость и тон.
+                IconButton(onClick = { showSound = true }) {
+                    AppIcon(R.drawable.ic_tune, "Звук: басс-буст и скорость", tint = if (soundChanged) AppColors.Accent else null)
+                }
                 // Сохранить песню как видео (обложка, название, полоски громкости).
                 IconButton(onClick = main::exportCurrentVideo) { AppIcon(R.drawable.ic_video, "Сохранить как видео") }
             }

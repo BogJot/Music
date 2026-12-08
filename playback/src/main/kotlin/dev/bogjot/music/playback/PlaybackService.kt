@@ -16,7 +16,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import dev.bogjot.music.domain.BassBoost
 import dev.bogjot.music.domain.LoudnessLeveler
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.source.ShuffleOrder
 import dev.bogjot.music.domain.SmartShuffle
 import androidx.media3.session.MediaSession
@@ -58,6 +60,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var settings: PlaybackSettings
     private val leveler = LoudnessLeveler()
+    private val bass = BassBoost()
 
     /** Что играло недавно (mediaId → когда): при перемешивании такие треки уходят в конец. */
     private val recentlyPlayed = LinkedHashMap<String, Long>()
@@ -75,8 +78,8 @@ class PlaybackService : MediaSessionService() {
         alternatives = deps.alternativeSources
 
         settings = PlaybackSettings(this)
-        leveler.enabled = settings.values.value.normalize
-        // Свой «звуковой тракт»: стандартный, но с выравниванием громкости.
+        applySound(settings.values.value)
+        // Свой «звуковой тракт»: выравнивание громкости, басс-буст, скорость и тон.
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -84,8 +87,9 @@ class PlaybackService : MediaSessionService() {
                 enableAudioOutputPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-                .setAudioProcessors(arrayOf(LevelingAudioProcessor(leveler)))
+                // Скорость и тон считаем сами (качественнее, чем системный звук).
+                .setEnableAudioOutputPlaybackParameters(false)
+                .setAudioProcessorChain(SoundEffectsChain(LevelingAudioProcessor(leveler), bass))
                 .build()
         }
 
@@ -129,9 +133,19 @@ class PlaybackService : MediaSessionService() {
 
         // Настройки звука меняются на лету.
         mainScope.launch {
-            settings.values.collect { leveler.enabled = it.normalize }
+            settings.values.collect { v ->
+                applySound(v)
+                val params = PlaybackParameters(v.speed, v.pitch)
+                if (player.playbackParameters != params) player.playbackParameters = params
+            }
         }
         startFadeLoop(player)
+    }
+
+    private fun applySound(v: PlaybackSettings.Values) {
+        leveler.enabled = v.normalize
+        bass.gainDb = v.bassDb
+        bass.frequencyHz = v.bassHz
     }
 
     /**

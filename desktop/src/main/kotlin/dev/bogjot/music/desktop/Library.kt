@@ -67,6 +67,20 @@ data class Playlist(
     val songs: List<Song> = emptyList(),
 )
 
+/** Басс-буст, скорость и тон (как в приложении на телефоне). */
+@Serializable
+data class SoundSettings(
+    val bassDb: Float = 0f,
+    val bassHz: Float = 80f,
+    val speed: Float = 1f,
+    /** Тон вместе со скоростью (slowed / nightcore). */
+    val pitchWithSpeed: Boolean = false,
+    val pitchSemitones: Float = 0f,
+) {
+    val pitch: Float get() = if (pitchWithSpeed) speed else Math.pow(2.0, pitchSemitones / 12.0).toFloat()
+    val changed: Boolean get() = bassDb > 0f || speed != 1f || (!pitchWithSpeed && pitchSemitones != 0f)
+}
+
 @Serializable
 data class LibraryData(
     val liked: List<Song> = emptyList(),
@@ -77,6 +91,7 @@ data class LibraryData(
     val volume: Float = 0.8f,
     /** Когда очередь кончилась — продолжать похожими песнями. */
     val autoplay: Boolean = true,
+    val sound: SoundSettings = SoundSettings(),
 )
 
 /** Библиотека в одном файле JSON. Изменения сохраняются на диск через полсекунды. */
@@ -164,6 +179,8 @@ class LibraryStore(private val file: File, private val scope: CoroutineScope) {
     }
 
     fun setVolume(volume: Float) = update { it.copy(volume = volume.coerceIn(0f, 1f)) }
+
+    fun setSound(sound: SoundSettings) = update { it.copy(sound = sound) }
 
     fun setAutoplay(on: Boolean) = update { it.copy(autoplay = on) }
 

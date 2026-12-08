@@ -1,5 +1,7 @@
 package dev.bogjot.music.desktop
 
+import dev.bogjot.music.domain.BassBoost
+import dev.bogjot.music.domain.SincResampler
 import java.io.InputStream
 import java.util.Locale
 import javax.sound.sampled.AudioFormat
@@ -24,6 +26,13 @@ class AudioEngine(private val ffmpeg: String?) {
     /** Громкость 0..1 (на слух — квадрат: середина ползунка заметно тише). */
     @Volatile var volume: Float = 0.8f
 
+    /** Басс-буст: меняется на лету. */
+    val bass = BassBoost()
+
+    /** Скорость и тон (во сколько раз выше): действуют с нового запуска (play / перемотки). */
+    @Volatile var speed: Float = 1f
+    @Volatile var pitch: Float = 1f
+
     @Volatile var paused: Boolean = false
         private set
 
@@ -36,6 +45,7 @@ class AudioEngine(private val ffmpeg: String?) {
     fun play(input: AudioInput, startMs: Long, listener: Listener, startPaused: Boolean = false) {
         synchronized(lock) {
             stopSession()
+            bass.reset()
             val ff = ffmpeg ?: return listener.onFinished("Не найден ffmpeg — переустановите программу")
             val out = openLine() ?: return listener.onFinished("Не найдено устройство вывода звука")
             paused = startPaused
@@ -93,13 +103,19 @@ class AudioEngine(private val ffmpeg: String?) {
         @Volatile private var cancelled = false
         @Volatile private var process: Process? = null
         private val startFrame = out.longFramePosition
+        private val speed = this@AudioEngine.speed.toDouble()
+        private val pitch = this@AudioEngine.pitch.toDouble()
+        private val resampler = if (kotlin.math.abs(pitch - 1) > 1e-4) SincResampler(2, pitch) else null
+        private var floats = FloatArray(0)
+        private var bytes = ByteArray(0)
         private val errors = ArrayDeque<String>()
 
         init {
             isDaemon = true
         }
 
-        fun positionMs(): Long = startMs + (out.longFramePosition - startFrame) * 1000 / RATE
+        /** Сыгранное время песни: кадры в колонках × скорость. */
+        fun positionMs(): Long = startMs + ((out.longFramePosition - startFrame) * 1000.0 / RATE * speed).toLong()
 
         fun cancel() {
             cancelled = true
@@ -127,11 +143,11 @@ class AudioEngine(private val ffmpeg: String?) {
                 while (!cancelled) {
                     val n = readBlock(stream, buffer)
                     if (n <= 0) break
-                    applyVolume(buffer, n)
-                    out.write(buffer, 0, n)
                     total += n
+                    process(buffer, n, end = false)
                 }
             }
+            if (!cancelled) process(buffer, 0, end = true)
             if (cancelled) return null
             val code = p.waitFor()
             if (total == 0L) return explain(code)
@@ -154,6 +170,14 @@ class AudioEngine(private val ffmpeg: String?) {
             }
             if (startMs > 0) addAll(listOf("-ss", String.format(Locale.ROOT, "%.3f", startMs / 1000.0)))
             addAll(listOf("-i", input.location))
+            // Темп без смены тона (тон — отдельно, интерполяцией). atempo берёт 0,5–100 за раз.
+            var tempo = speed / pitch
+            if (kotlin.math.abs(tempo - 1) > 1e-4) {
+                val parts = ArrayList<String>()
+                while (tempo < 0.5) { parts += "atempo=0.5"; tempo /= 0.5 }
+                parts += "atempo=" + String.format(Locale.ROOT, "%.6f", tempo)
+                addAll(listOf("-af", parts.joinToString(",")))
+            }
             addAll(listOf("-vn", "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "2", "-ar", RATE.toString(), "pipe:1"))
         }
 
@@ -178,18 +202,33 @@ class AudioEngine(private val ffmpeg: String?) {
             }
         }
 
-        private fun applyVolume(buffer: ByteArray, n: Int) {
+        /** Тон → басс-буст → громкость → в колонки. [end] — дописать хвост интерполяции. */
+        private fun process(buffer: ByteArray, n: Int, end: Boolean) {
+            val count = n / 2
+            if (floats.size < count) floats = FloatArray(count)
+            var i = 0
+            while (i < count) {
+                floats[i] = ((buffer[2 * i].toInt() and 0xFF) or (buffer[2 * i + 1].toInt() shl 8)).toShort() / 32768f
+                i++
+            }
+            var data = floats
+            var frames = count / 2
+            if (resampler != null) {
+                frames = if (end) resampler.drain() else resampler.process(floats, frames)
+                data = resampler.output
+            } else if (end) return
+            if (frames == 0) return
+            bass.process(data, frames, 2, RATE)
             val v = volume.coerceIn(0f, 1f)
             val gain = v * v
-            if (gain >= 0.999f) return
-            var i = 0
-            while (i + 1 < n) {
-                val sample = (buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)
-                val scaled = (sample.toShort() * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                buffer[i] = scaled.toByte()
-                buffer[i + 1] = (scaled shr 8).toByte()
-                i += 2
+            val size = frames * 4
+            if (bytes.size < size) bytes = ByteArray(size)
+            for (k in 0 until frames * 2) {
+                val s = (data[k] * gain * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                bytes[2 * k] = s.toByte()
+                bytes[2 * k + 1] = (s shr 8).toByte()
             }
+            out.write(bytes, 0, size)
         }
     }
 

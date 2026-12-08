@@ -87,6 +87,7 @@ fun App(ui: DesktopUi) {
                 when (ui.panel) {
                     Panel.QUEUE -> QueuePanel(ui)
                     Panel.LYRICS -> LyricsPanel(ui)
+                    Panel.SOUND -> SoundPanel(ui)
                     Panel.NONE -> Unit
                 }
             }

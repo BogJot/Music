@@ -152,6 +152,9 @@ fun PlayerBar(ui: DesktopUi) {
             IconAction(AppIcons.lyrics, "Текст песни", size = 20.dp, tint = if (ui.panel == Panel.LYRICS) Palette.Accent else Color.White) {
                 ui.togglePanel(Panel.LYRICS)
             }
+            IconAction(AppIcons.tune, "Звук: басс-буст и скорость", size = 20.dp, tint = if (ui.panel == Panel.SOUND || library.sound.changed) Palette.Accent else Color.White) {
+                ui.togglePanel(Panel.SOUND)
+            }
             IconAction(AppIcons.queue, "Очередь", size = 20.dp, tint = if (ui.panel == Panel.QUEUE) Palette.Accent else Color.White) {
                 ui.togglePanel(Panel.QUEUE)
             }
@@ -295,7 +298,7 @@ fun LyricsPanel(ui: DesktopUi) {
 }
 
 @Composable
-private fun PanelHeader(title: String, ui: DesktopUi, actions: @Composable () -> Unit) {
+internal fun PanelHeader(title: String, ui: DesktopUi, actions: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         actions()

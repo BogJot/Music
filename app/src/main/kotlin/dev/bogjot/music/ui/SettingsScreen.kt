@@ -76,6 +76,8 @@ fun SettingsScreen(main: MainViewModel, onBack: () -> Unit) {
             }
         }
 
+        SoundEffectsPanel(settings)
+
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("Перенос на компьютер", style = MaterialTheme.typography.titleMedium)
             Text(

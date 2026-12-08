@@ -14,7 +14,20 @@ class PlaybackSettings(context: Context) {
         val normalize: Boolean,
         /** Плавный переход: затухание в конце и нарастание в начале, секунды (0 — выкл). */
         val fadeSeconds: Int,
-    )
+        /** Подъём баса, дБ (0 — выкл). */
+        val bassDb: Float,
+        /** Граница баса, Гц. */
+        val bassHz: Float,
+        /** Скорость (1 — обычная). */
+        val speed: Float,
+        /** Тон меняется вместе со скоростью (как пластинка: slowed / nightcore). */
+        val pitchWithSpeed: Boolean,
+        /** Тон отдельно, полутоны (если не вместе со скоростью). */
+        val pitchSemitones: Float,
+    ) {
+        /** Во сколько раз выше тон (для плеера). */
+        val pitch: Float get() = if (pitchWithSpeed) speed else Math.pow(2.0, pitchSemitones / 12.0).toFloat()
+    }
 
     private val prefs = context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
     private val _values = MutableStateFlow(read())
@@ -31,14 +44,42 @@ class PlaybackSettings(context: Context) {
 
     fun setFadeSeconds(seconds: Int) = prefs.edit().putInt(KEY_FADE, seconds.coerceIn(0, 12)).apply()
 
+    fun setBass(db: Float, hz: Float) = prefs.edit()
+        .putFloat(KEY_BASS_DB, db.coerceIn(0f, MAX_BASS_DB))
+        .putFloat(KEY_BASS_HZ, hz.coerceIn(MIN_BASS_HZ, MAX_BASS_HZ))
+        .apply()
+
+    fun setSpeed(speed: Float, pitchWithSpeed: Boolean, pitchSemitones: Float) = prefs.edit()
+        .putFloat(KEY_SPEED, speed.coerceIn(MIN_SPEED, MAX_SPEED))
+        .putBoolean(KEY_PITCH_LINK, pitchWithSpeed)
+        .putFloat(KEY_PITCH_ST, pitchSemitones.coerceIn(-MAX_SEMITONES, MAX_SEMITONES))
+        .apply()
+
     private fun read() = Values(
         normalize = prefs.getBoolean(KEY_NORMALIZE, true),
         fadeSeconds = prefs.getInt(KEY_FADE, 3),
+        bassDb = prefs.getFloat(KEY_BASS_DB, 0f),
+        bassHz = prefs.getFloat(KEY_BASS_HZ, 80f),
+        speed = prefs.getFloat(KEY_SPEED, 1f),
+        pitchWithSpeed = prefs.getBoolean(KEY_PITCH_LINK, false),
+        pitchSemitones = prefs.getFloat(KEY_PITCH_ST, 0f),
     )
 
-    private companion object {
-        const val NAME = "playback"
-        const val KEY_NORMALIZE = "normalize"
-        const val KEY_FADE = "fade_seconds"
+    companion object {
+        const val MIN_SPEED = 0.5f
+        const val MAX_SPEED = 2f
+        const val MAX_BASS_DB = 15f
+        const val MIN_BASS_HZ = 30f
+        const val MAX_BASS_HZ = 200f
+        const val MAX_SEMITONES = 12f
+
+        private const val NAME = "playback"
+        private const val KEY_NORMALIZE = "normalize"
+        private const val KEY_FADE = "fade_seconds"
+        private const val KEY_BASS_DB = "bass_db"
+        private const val KEY_BASS_HZ = "bass_hz"
+        private const val KEY_SPEED = "speed"
+        private const val KEY_PITCH_LINK = "pitch_with_speed"
+        private const val KEY_PITCH_ST = "pitch_semitones"
     }
 }

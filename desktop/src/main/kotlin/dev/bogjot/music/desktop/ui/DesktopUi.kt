@@ -35,7 +35,7 @@ sealed interface Screen {
     data class Artist(val channelId: String, val name: String) : Screen
 }
 
-enum class Panel { NONE, QUEUE, LYRICS }
+enum class Panel { NONE, QUEUE, LYRICS, SOUND }
 
 enum class SearchTab(val title: String, val source: SearchSource?) {
     SONGS("Песни", SearchSource.YOUTUBE_MUSIC),

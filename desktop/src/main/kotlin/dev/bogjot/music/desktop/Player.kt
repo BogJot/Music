@@ -56,6 +56,23 @@ class Player(
 
     init {
         engine.volume = _state.value.volume
+        applySound(library.data.value.sound)
+    }
+
+    /** Басс-буст, скорость и тон. Бас меняется сразу; скорость и тон — перезапуском с того же места. */
+    fun setSound(sound: SoundSettings) {
+        val old = library.data.value.sound
+        library.setSound(sound)
+        applySound(sound)
+        val restart = old.speed != sound.speed || old.pitch != sound.pitch
+        if (restart && _state.value.current != null && !_state.value.loading) seekTo(engine.positionMs())
+    }
+
+    private fun applySound(sound: SoundSettings) {
+        engine.bass.gainDb = sound.bassDb
+        engine.bass.frequencyHz = sound.bassHz
+        engine.speed = sound.speed
+        engine.pitch = sound.pitch
     }
 
     val positionMs: Long get() = engine.positionMs()
