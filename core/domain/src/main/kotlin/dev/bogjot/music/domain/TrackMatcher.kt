@@ -42,6 +42,15 @@ class TrackMatcher(private val search: SearchProvider) {
             .map { it.normalized() }
     }
 
+    /** Та же песня на SoundCloud — запасной вариант, если YouTube не отдаёт звук. */
+    suspend fun findOnSoundCloud(title: String, artist: String, durationMs: Long?): Match? {
+        val query = "${TextNormalizer.primaryArtist(artist)} ${TextNormalizer.coreTitle(title)}".trim()
+        return search.search(query, SearchSource.SOUNDCLOUD).take(MAX_CANDIDATES)
+            .map { Match(it, score(title, artist, durationMs, it)).normalized() }
+            .maxByOrNull { it.score }
+            ?.takeIf { it.score >= MIN_SCORE }
+    }
+
     /** Верхние результаты поиска YouTube Music обычно и есть «та самая» версия. */
     private fun rankBonus(index: Int) = when (index) {
         0 -> 0.06

@@ -9,13 +9,14 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import dev.bogjot.music.domain.BassBoost
+import dev.bogjot.music.domain.Reverb
 import dev.bogjot.music.domain.SincResampler
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
 /**
- * Звуковой тракт плеера: выравнивание громкости → басс-буст → темп (Sonic, тон не меняется) →
+ * Звуковой тракт плеера: выравнивание громкости → ревёрб → басс-буст (с защитой от перегруза) → темп (Sonic, тон не меняется) →
  * смена тона качественной интерполяцией.
  *
  * Скорость [PlaybackParameters.speed] и тон [PlaybackParameters.pitch] делятся так: тон (×pitch)
@@ -24,10 +25,10 @@ import kotlin.math.abs
  * вообще не работает — только чистая интерполяция без призвуков.
  */
 @OptIn(UnstableApi::class)
-internal class SoundEffectsChain(leveling: AudioProcessor, bass: BassBoost) : AudioProcessorChain {
+internal class SoundEffectsChain(leveling: AudioProcessor, reverb: Reverb, bass: BassBoost) : AudioProcessorChain {
     private val sonic = SonicAudioProcessor()
     private val resampler = PitchResampler()
-    private val processors = arrayOf<AudioProcessor>(leveling, BassBoostAudioProcessor(bass), sonic, resampler)
+    private val processors = arrayOf<AudioProcessor>(leveling, EffectsAudioProcessor(reverb, bass), sonic, resampler)
 
     override fun getAudioProcessors(): Array<AudioProcessor> = processors
 
@@ -70,15 +71,18 @@ private fun writeFloats(out: ByteBuffer, isFloat: Boolean, from: FloatArray, cou
     out.flip()
 }
 
-/** Басс-буст ([BassBoost]); работает всегда, при нуле — просто пропускает звук. */
+/** Ревёрб и басс-буст; работает всегда, выключенные эффекты просто пропускают звук. */
 @OptIn(UnstableApi::class)
-internal class BassBoostAudioProcessor(private val bass: BassBoost) : BaseAudioProcessor() {
+internal class EffectsAudioProcessor(private val reverb: Reverb, private val bass: BassBoost) : BaseAudioProcessor() {
     private var buffer = FloatArray(0)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (supported(inputAudioFormat)) inputAudioFormat else AudioProcessor.AudioFormat.NOT_SET
 
-    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) = bass.reset()
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        reverb.reset()
+        bass.reset()
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
@@ -87,7 +91,9 @@ internal class BassBoostAudioProcessor(private val bass: BassBoost) : BaseAudioP
         if (count == 0) { inputBuffer.position(inputBuffer.limit()); return }
         if (buffer.size < count) buffer = FloatArray(count)
         readFloats(inputBuffer, isFloat, buffer, count)
-        bass.process(buffer, count / inputAudioFormat.channelCount, inputAudioFormat.channelCount, inputAudioFormat.sampleRate)
+        val frames = count / inputAudioFormat.channelCount
+        reverb.process(buffer, frames, inputAudioFormat.channelCount, inputAudioFormat.sampleRate)
+        bass.process(buffer, frames, inputAudioFormat.channelCount, inputAudioFormat.sampleRate)
         writeFloats(replaceOutputBuffer(count * sampleBytes).order(ByteOrder.nativeOrder()), isFloat, buffer, count)
     }
 }

@@ -37,6 +37,9 @@ dependencies {
 }
 
 tasks.test {
+    // Живая проверка звука (YouTube → прокси → ffmpeg, запасной SoundCloud): -Plive=true -Pffmpeg=путь.
+    systemProperty("live", providers.gradleProperty("live").getOrElse("false"))
+    systemProperty("ffmpeg", providers.gradleProperty("ffmpeg").getOrElse("ffmpeg"))
     // Снимки экранов: ./gradlew :desktop:test -Pscreenshots=true (картинки в build/screenshots).
     systemProperty("screenshots", providers.gradleProperty("screenshots").getOrElse("false"))
     systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.path)

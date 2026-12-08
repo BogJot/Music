@@ -153,13 +153,15 @@ class AppGraph(context: Context) : PlaybackDependencies {
     )
     override val queueExtender: QueueExtender get() = radio
 
-    /** Другая версия той же песни на YouTube Music (если текущую YouTube не отдаёт). */
+    /** Другая версия той же песни на YouTube Music или SoundCloud (если текущую YouTube не отдаёт). */
     override val alternativeSources = AlternativeSources { url, title, artist, durationMs ->
         val currentId = YtmAccount.videoIdOf(url) ?: return@AlternativeSources null // SoundCloud и т.п.
         matcher.candidates(title, artist, durationMs)
             .filter { it.score >= TrackMatcher.MIN_SCORE }
             .map { it.track.ref.url }
             .firstOrNull { YtmAccount.videoIdOf(it) != currentId }
+            // На YouTube другой версии нет — та же песня на SoundCloud.
+            ?: runCatching { matcher.findOnSoundCloud(title, artist, durationMs)?.track?.ref?.url }.getOrNull()
     }
 
     override val offlineFiles = OfflineFiles { mediaId ->

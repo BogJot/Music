@@ -35,7 +35,7 @@ import dev.bogjot.music.desktop.SoundSettings
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Панель справа: басс-буст, скорость и тон. */
+/** Панель справа: басс-буст, ревёрб, скорость и тон. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SoundPanel(ui: DesktopUi) {
@@ -63,6 +63,31 @@ fun SoundPanel(ui: DesktopUi) {
                 s.bassDb, 0f..15f) { v -> set { it.copy(bassDb = (v * 2).roundToInt() / 2f) } }
             SliderBlock("Какой бас поднимать", "до ${s.bassHz.roundToInt()} Гц", "Влево — низкий гул (саб-бас), вправо — плотный удар бочки и бас-гитары",
                 s.bassHz, 30f..200f) { v -> set { it.copy(bassHz = (v / 5).roundToInt() * 5f) } }
+
+            // ---------- Ревёрб ----------
+            Title("Ревёрб", "Эхо зала: как в комнате, концертном зале или соборе.")
+            FlowRow(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    listOf("Выкл", 0f, s.reverbSize, s.reverbDamping), listOf("Комната", 0.22f, 0.2f, 0.55f),
+                    listOf("Зал", 0.3f, 0.55f, 0.45f), listOf("Собор", 0.38f, 0.92f, 0.35f),
+                ).forEach { p ->
+                    val label = p[0] as String; val mix = p[1] as Float; val size = p[2] as Float; val damp = p[3] as Float
+                    val selected = abs(s.reverbMix - mix) < 0.005f && (mix == 0f || (abs(s.reverbSize - size) < 0.005f && abs(s.reverbDamping - damp) < 0.005f))
+                    Pill(label, selected = selected) { set { it.copy(reverbMix = mix, reverbSize = size, reverbDamping = damp) } }
+                }
+                val slowedReverb = abs(s.speed - 0.85f) < 0.005f && s.pitchWithSpeed && abs(s.reverbMix - 0.4f) < 0.005f
+                Pill("Slowed + reverb", selected = slowedReverb) {
+                    set { it.copy(speed = 0.85f, pitchWithSpeed = true, pitchSemitones = 0f, reverbMix = 0.4f, reverbSize = 0.75f, reverbDamping = 0.55f) }
+                }
+            }
+            SliderBlock("Сколько эха", if (s.reverbMix < 0.005f) "выкл" else "${(s.reverbMix * 100).roundToInt()}%", "0 — без эха, вправо — эха всё больше",
+                s.reverbMix, 0f..1f) { v -> set { it.copy(reverbMix = (v * 100).roundToInt() / 100f) } }
+            SliderBlock("Размер зала", "хвост ≈ " + "%.1f".format(0.4 * Math.pow(7.0 / 0.4, s.reverbSize.toDouble())).replace('.', ',') + " с",
+                "Влево — небольшая комната, вправо — огромный собор", s.reverbSize, 0f..1f) { v -> set { it.copy(reverbSize = (v * 100).roundToInt() / 100f) } }
+            SliderBlock("Мягкость эха", if (s.reverbDamping < 0.33f) "звонкое" else if (s.reverbDamping < 0.66f) "обычное" else "мягкое",
+                "Влево — звонкое (плитка), вправо — мягкое (дерево, ковры)", s.reverbDamping, 0f..1f) { v ->
+                set { it.copy(reverbDamping = (v * 100).roundToInt() / 100f) }
+            }
 
             // ---------- Скорость ----------
             // Скорость и тон перезапускают звук с того же места — применяем по отпусканию ползунка.

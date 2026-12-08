@@ -59,7 +59,7 @@ fun SoundEffectsSheet(settings: PlaybackSettings, onDismiss: () -> Unit) {
     }
 }
 
-/** Басс-буст, скорость и тон. Действуют на все песни, пока не вернёте «Обычно». */
+/** Басс-буст, ревёрб, скорость и тон. Действуют на все песни, пока не вернёте «Обычно». */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SoundEffectsPanel(settings: PlaybackSettings) {
@@ -88,6 +88,48 @@ fun SoundEffectsPanel(settings: PlaybackSettings) {
         range = PlaybackSettings.MIN_BASS_HZ..PlaybackSettings.MAX_BASS_HZ,
         description = "Влево — низкий гул (саб-бас, «качает»), вправо — плотный удар бочки и бас-гитары",
     ) { settings.setBass(values.bassDb, (it / 5).roundToInt() * 5f) }
+
+    // ---------- Ревёрб ----------
+    SectionTitle("Ревёрб", "Эхо зала: песня звучит как в комнате, концертном зале или соборе.")
+    FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        REVERB_PRESETS.forEach { p ->
+            val selected = abs(values.reverbMix - p.mix) < 0.005f && (p.mix == 0f || (abs(values.reverbSize - p.size) < 0.005f && abs(values.reverbDamping - p.damping) < 0.005f))
+            Pill(p.label, selected = selected) {
+                settings.setReverb(p.mix, if (p.mix == 0f) values.reverbSize else p.size, if (p.mix == 0f) values.reverbDamping else p.damping)
+            }
+        }
+        // Как в роликах «slowed + reverb»: медленнее, ниже и с большим залом.
+        val slowedReverb = abs(values.speed - 0.85f) < 0.005f && values.pitchWithSpeed && abs(values.reverbMix - 0.4f) < 0.005f
+        Pill("Slowed + reverb", selected = slowedReverb) {
+            settings.setSpeed(0.85f, true, 0f)
+            settings.setReverb(0.4f, 0.75f, 0.55f)
+        }
+    }
+    EffectSlider(
+        "Сколько эха",
+        values.reverbMix,
+        if (values.reverbMix < 0.005f) "выкл" else "${(values.reverbMix * 100).roundToInt()}%",
+        range = 0f..1f,
+        description = "0 — без эха, вправо — эха всё больше",
+    ) { settings.setReverb((it * 100).roundToInt() / 100f, values.reverbSize, values.reverbDamping) }
+    EffectSlider(
+        "Размер зала",
+        values.reverbSize,
+        "хвост ≈ " + "%.1f".format(0.4 * Math.pow(7.0 / 0.4, values.reverbSize.toDouble())).replace('.', ',') + " с",
+        range = 0f..1f,
+        description = "Влево — небольшая комната, вправо — огромный собор с долгим хвостом",
+    ) { settings.setReverb(values.reverbMix, (it * 100).roundToInt() / 100f, values.reverbDamping) }
+    EffectSlider(
+        "Мягкость эха",
+        values.reverbDamping,
+        when {
+            values.reverbDamping < 0.33f -> "звонкое"
+            values.reverbDamping < 0.66f -> "обычное"
+            else -> "мягкое"
+        },
+        range = 0f..1f,
+        description = "Влево — звонкое, как в зале с плиткой, вправо — мягкое, как в зале с деревом и коврами",
+    ) { settings.setReverb(values.reverbMix, values.reverbSize, (it * 100).roundToInt() / 100f) }
 
     // ---------- Скорость ----------
     // Смена скорости перезапускает звуковой тракт — меняем по отпусканию ползунка, а не на каждом шаге.
@@ -185,3 +227,12 @@ private fun EffectSlider(
 }
 
 private data class Preset(val label: String, val speed: Float, val linked: Boolean)
+
+private data class ReverbPreset(val label: String, val mix: Float, val size: Float, val damping: Float)
+
+private val REVERB_PRESETS = listOf(
+    ReverbPreset("Выкл", 0f, 0.5f, 0.5f),
+    ReverbPreset("Комната", 0.22f, 0.2f, 0.55f),
+    ReverbPreset("Зал", 0.3f, 0.55f, 0.45f),
+    ReverbPreset("Собор", 0.38f, 0.92f, 0.35f),
+)

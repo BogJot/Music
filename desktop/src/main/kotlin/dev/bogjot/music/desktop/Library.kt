@@ -76,9 +76,13 @@ data class SoundSettings(
     /** Тон вместе со скоростью (slowed / nightcore). */
     val pitchWithSpeed: Boolean = false,
     val pitchSemitones: Float = 0f,
+    /** Ревёрб: сколько эха (0 — выкл), размер зала, глухость — всё 0..1. */
+    val reverbMix: Float = 0f,
+    val reverbSize: Float = 0.5f,
+    val reverbDamping: Float = 0.5f,
 ) {
     val pitch: Float get() = if (pitchWithSpeed) speed else Math.pow(2.0, pitchSemitones / 12.0).toFloat()
-    val changed: Boolean get() = bassDb > 0f || speed != 1f || (!pitchWithSpeed && pitchSemitones != 0f)
+    val changed: Boolean get() = bassDb > 0f || speed != 1f || (!pitchWithSpeed && pitchSemitones != 0f) || reverbMix > 0f
 }
 
 @Serializable

@@ -48,3 +48,21 @@ object Ffmpeg {
     private fun onPath(name: String): Boolean =
         System.getenv("PATH").orEmpty().split(File.pathSeparator).any { dir -> File(dir, name).let { it.isFile && it.canExecute() } }
 }
+
+/** Журнал ошибок звука (log.txt в папке программы) — по нему видно, почему песня не играла. */
+object AppLog {
+    private val file: File by lazy { File(AppDirs.data, "log.txt") }
+    private val time = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+    @Synchronized
+    fun write(message: String) {
+        runCatching {
+            if (file.length() > MAX_BYTES) file.writeText(file.readLines().takeLast(200).joinToString("\n", postfix = "\n"))
+            file.appendText("${java.time.LocalDateTime.now().format(time)}  $message\n")
+        }
+    }
+
+    val path: String get() = file.path
+
+    private const val MAX_BYTES = 256 * 1024
+}

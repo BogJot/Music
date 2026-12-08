@@ -152,7 +152,7 @@ fun PlayerBar(ui: DesktopUi) {
             IconAction(AppIcons.lyrics, "Текст песни", size = 20.dp, tint = if (ui.panel == Panel.LYRICS) Palette.Accent else Color.White) {
                 ui.togglePanel(Panel.LYRICS)
             }
-            IconAction(AppIcons.tune, "Звук: басс-буст и скорость", size = 20.dp, tint = if (ui.panel == Panel.SOUND || library.sound.changed) Palette.Accent else Color.White) {
+            IconAction(AppIcons.tune, "Звук: басс-буст, ревёрб и скорость", size = 20.dp, tint = if (ui.panel == Panel.SOUND || library.sound.changed) Palette.Accent else Color.White) {
                 ui.togglePanel(Panel.SOUND)
             }
             IconAction(AppIcons.queue, "Очередь", size = 20.dp, tint = if (ui.panel == Panel.QUEUE) Palette.Accent else Color.White) {

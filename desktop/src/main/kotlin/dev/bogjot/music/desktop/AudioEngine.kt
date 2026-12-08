@@ -1,6 +1,7 @@
 package dev.bogjot.music.desktop
 
 import dev.bogjot.music.domain.BassBoost
+import dev.bogjot.music.domain.Reverb
 import dev.bogjot.music.domain.SincResampler
 import java.io.InputStream
 import java.util.Locale
@@ -29,6 +30,9 @@ class AudioEngine(private val ffmpeg: String?) {
     /** Басс-буст: меняется на лету. */
     val bass = BassBoost()
 
+    /** Ревёрб: меняется на лету. */
+    val reverb = Reverb()
+
     /** Скорость и тон (во сколько раз выше): действуют с нового запуска (play / перемотки). */
     @Volatile var speed: Float = 1f
     @Volatile var pitch: Float = 1f
@@ -46,6 +50,7 @@ class AudioEngine(private val ffmpeg: String?) {
         synchronized(lock) {
             stopSession()
             bass.reset()
+            reverb.reset()
             val ff = ffmpeg ?: return listener.onFinished("Не найден ffmpeg — переустановите программу")
             val out = openLine() ?: return listener.onFinished("Не найдено устройство вывода звука")
             paused = startPaused
@@ -194,6 +199,7 @@ class AudioEngine(private val ffmpeg: String?) {
 
         private fun explain(code: Int): String {
             val log = synchronized(errors) { errors.joinToString(" ") }
+            AppLog.write("ffmpeg (код $code): ${log.take(500)}")
             return when {
                 log.contains("403") -> "Ссылка на звук устарела (403)"
                 log.contains("404") -> "Звук не найден (404)"
@@ -202,7 +208,7 @@ class AudioEngine(private val ffmpeg: String?) {
             }
         }
 
-        /** Тон → басс-буст → громкость → в колонки. [end] — дописать хвост интерполяции. */
+        /** Тон → ревёрб → басс-буст (с защитой от перегруза) → громкость → в колонки. [end] — дописать хвост интерполяции. */
         private fun process(buffer: ByteArray, n: Int, end: Boolean) {
             val count = n / 2
             if (floats.size < count) floats = FloatArray(count)
@@ -218,6 +224,7 @@ class AudioEngine(private val ffmpeg: String?) {
                 data = resampler.output
             } else if (end) return
             if (frames == 0) return
+            reverb.process(data, frames, 2, RATE)
             bass.process(data, frames, 2, RATE)
             val v = volume.coerceIn(0f, 1f)
             val gain = v * v

@@ -24,7 +24,14 @@ class PlaybackSettings(context: Context) {
         val pitchWithSpeed: Boolean,
         /** Тон отдельно, полутоны (если не вместе со скоростью). */
         val pitchSemitones: Float,
+        /** Ревёрб: сколько эха 0..1 (0 — выкл), размер зала 0..1, глухость 0..1. */
+        val reverbMix: Float,
+        val reverbSize: Float,
+        val reverbDamping: Float,
     ) {
+        /** Что-то из эффектов включено. */
+        val effectsOn: Boolean get() = bassDb > 0f || speed != 1f || (!pitchWithSpeed && pitchSemitones != 0f) || reverbMix > 0f
+
         /** Во сколько раз выше тон (для плеера). */
         val pitch: Float get() = if (pitchWithSpeed) speed else Math.pow(2.0, pitchSemitones / 12.0).toFloat()
     }
@@ -55,6 +62,12 @@ class PlaybackSettings(context: Context) {
         .putFloat(KEY_PITCH_ST, pitchSemitones.coerceIn(-MAX_SEMITONES, MAX_SEMITONES))
         .apply()
 
+    fun setReverb(mix: Float, size: Float, damping: Float) = prefs.edit()
+        .putFloat(KEY_REVERB_MIX, mix.coerceIn(0f, 1f))
+        .putFloat(KEY_REVERB_SIZE, size.coerceIn(0f, 1f))
+        .putFloat(KEY_REVERB_DAMP, damping.coerceIn(0f, 1f))
+        .apply()
+
     private fun read() = Values(
         normalize = prefs.getBoolean(KEY_NORMALIZE, true),
         fadeSeconds = prefs.getInt(KEY_FADE, 3),
@@ -63,6 +76,9 @@ class PlaybackSettings(context: Context) {
         speed = prefs.getFloat(KEY_SPEED, 1f),
         pitchWithSpeed = prefs.getBoolean(KEY_PITCH_LINK, false),
         pitchSemitones = prefs.getFloat(KEY_PITCH_ST, 0f),
+        reverbMix = prefs.getFloat(KEY_REVERB_MIX, 0f),
+        reverbSize = prefs.getFloat(KEY_REVERB_SIZE, 0.5f),
+        reverbDamping = prefs.getFloat(KEY_REVERB_DAMP, 0.5f),
     )
 
     companion object {
@@ -81,5 +97,8 @@ class PlaybackSettings(context: Context) {
         private const val KEY_SPEED = "speed"
         private const val KEY_PITCH_LINK = "pitch_with_speed"
         private const val KEY_PITCH_ST = "pitch_semitones"
+        private const val KEY_REVERB_MIX = "reverb_mix"
+        private const val KEY_REVERB_SIZE = "reverb_size"
+        private const val KEY_REVERB_DAMP = "reverb_damping"
     }
 }

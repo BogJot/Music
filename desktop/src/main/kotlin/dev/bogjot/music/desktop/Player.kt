@@ -53,6 +53,8 @@ class Player(
     private var unshuffled: List<Song>? = null
     private var startJob: Job? = null
     private var retries = 0
+    /** Песня, оригинал которой не играет: берём другую версию / SoundCloud. */
+    private var avoidOriginal: String? = null
 
     init {
         engine.volume = _state.value.volume
@@ -71,6 +73,10 @@ class Player(
     private fun applySound(sound: SoundSettings) {
         engine.bass.gainDb = sound.bassDb
         engine.bass.frequencyHz = sound.bassHz
+        engine.reverb.mix = sound.reverbMix
+        engine.reverb.size = sound.reverbSize
+        engine.reverb.damping = sound.reverbDamping
+        engine.reverb.preDelayMs = 5f + 40f * sound.reverbSize
         engine.speed = sound.speed
         engine.pitch = sound.pitch
     }
@@ -232,7 +238,7 @@ class Player(
         startJob?.cancel()
         engine.stop()
         val song = _state.value.current ?: return
-        if (!retry) retries = 0
+        if (!retry) { retries = 0; avoidOriginal = null }
         _state.update { it.copy(loading = true, playing = !keepPaused, error = null, durationMs = song.durationMs ?: 0) }
         startJob = scope.launch(Dispatchers.IO) {
             try {
@@ -252,13 +258,55 @@ class Player(
     private suspend fun inputFor(song: Song): AudioInput {
         library.fileFor(song)?.let { return AudioInput(it.path) }
         val url = playableUrl(song)
-        val resolved = resolver.resolve(url)
+        if (avoidOriginal == song.url) {
+            val alt = alternativeFor(song, url)
+                ?: throw IllegalStateException("Эту песню сейчас не удаётся получить ни с YouTube, ни с SoundCloud")
+            return inputOf(song, alt)
+        }
+        val resolved = try {
+            resolver.resolve(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.write("Не удалось получить звук «${song.label}» ($url): ${e.message ?: e.javaClass.simpleName}")
+            alternativeFor(song, url) ?: throw e
+        }
+        return inputOf(song, resolved)
+    }
+
+    private fun inputOf(song: Song, resolved: dev.bogjot.music.sources.api.ResolvedStream): AudioInput {
         resolved.track.durationMs?.let { d -> if (song.durationMs == null) _state.update { it.copy(durationMs = d) } }
         return when (val source = resolved.source) {
             is PlaybackSource.Progressive -> AudioInput(proxy.register(source.url, source.http))
             is PlaybackSource.DashManifest -> AudioInput(proxy.register(source.baseUrl, source.http))
             is PlaybackSource.Hls -> AudioInput(source.url, source.http.headers)
         }
+    }
+
+    /**
+     * YouTube не отдал звук (сломалась ссылка, просит «подтвердить, что вы не робот» и т. п.) —
+     * другая версия той же песни на YouTube Music, а если и там нет — та же песня на SoundCloud.
+     */
+    private suspend fun alternativeFor(song: Song, failedUrl: String): dev.bogjot.music.sources.api.ResolvedStream? {
+        val tried = mutableSetOf(failedUrl)
+        val youtube = runCatching {
+            matcher.candidates(song.title, song.artist, song.durationMs)
+                .filter { it.score >= TrackMatcher.MIN_SCORE }
+                .map { it.track.ref.url }
+                .take(MAX_ALTERNATIVES)
+        }.getOrDefault(emptyList())
+        for (alt in youtube) {
+            if (!tried.add(alt)) continue
+            runCatching { resolver.resolve(alt) }.onSuccess { AppLog.write("Играю другую версию: $alt"); return it }
+                .onFailure { AppLog.write("Другая версия тоже не играет ($alt): ${it.message}") }
+        }
+        val soundCloud = runCatching { matcher.findOnSoundCloud(song.title, song.artist, song.durationMs) }
+            .onFailure { AppLog.write("Поиск на SoundCloud не удался: ${it.message}") }
+            .getOrNull() ?: return null
+        return runCatching { resolver.resolve(soundCloud.track.ref.url) }
+            .onSuccess { AppLog.write("Играю с SoundCloud: ${soundCloud.track.ref.url}") }
+            .onFailure { AppLog.write("SoundCloud тоже не отдал звук: ${it.message}") }
+            .getOrNull()
     }
 
     /** Адрес, который можно играть. Для Spotify — найденная на YouTube Music пара. */
@@ -287,6 +335,13 @@ class Player(
                         if (song.file == null) resolver.invalidate(song.matchedUrl ?: song.url)
                         startCurrent(position.coerceAtLeast(0), keepPaused = !_state.value.playing, retry = true)
                     }
+                    // Звук по ссылке так и не пошёл — пробуем другую версию или SoundCloud.
+                    error != null && song.file == null && avoidOriginal != song.url -> {
+                        AppLog.write("Оригинал не играет ($error) — ищу замену для «${song.label}»")
+                        avoidOriginal = song.url
+                        retries = MAX_RETRIES - 1
+                        startCurrent(position.coerceAtLeast(0), keepPaused = !_state.value.playing, retry = true)
+                    }
                     error != null -> fail(song, error)
                     _state.value.repeat == RepeatMode.ONE -> startCurrent(0)
                     else -> next()
@@ -296,6 +351,7 @@ class Player(
     }
 
     private suspend fun fail(song: Song, message: String) {
+        AppLog.write("Ошибка «${song.label}»: $message")
         _state.update { it.copy(loading = false, playing = false, error = message) }
         // Не останавливаемся на одной сломанной песне: через пару секунд — следующая.
         delay(SKIP_AFTER_ERROR_MS)
@@ -330,6 +386,7 @@ class Player(
         const val RESTART_THRESHOLD_MS = 3_000L
         const val END_TOLERANCE_MS = 4_000L
         const val MAX_RETRIES = 3
+        const val MAX_ALTERNATIVES = 2
         const val SKIP_AFTER_ERROR_MS = 2_500L
         const val RADIO_BATCH = 25
     }

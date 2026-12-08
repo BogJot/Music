@@ -97,6 +97,12 @@ jobs:
         shell: bash
         run: ./gradlew --no-daemon -Dorg.gradle.configureondemand=true :desktop:test
 
+      # Звук с настоящих сервисов тем же путём, что в программе. Не останавливает сборку.
+      - name: Живая проверка звука на ПК
+        continue-on-error: true
+        shell: bash
+        run: ./gradlew --no-daemon -Dorg.gradle.configureondemand=true :desktop:test --tests '*DesktopLiveTest' -Plive=true -Pffmpeg="$PWD/desktop/resources/windows/ffmpeg.exe" --rerun
+
       - name: Сборка версии для ПК
         shell: bash
         run: ./gradlew --no-daemon -Dorg.gradle.configureondemand=true :desktop:createDistributable

@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import dev.bogjot.music.domain.BassBoost
+import dev.bogjot.music.domain.Reverb
 import dev.bogjot.music.domain.LoudnessLeveler
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.source.ShuffleOrder
@@ -61,6 +62,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var settings: PlaybackSettings
     private val leveler = LoudnessLeveler()
     private val bass = BassBoost()
+    private val reverb = Reverb()
 
     /** Что играло недавно (mediaId → когда): при перемешивании такие треки уходят в конец. */
     private val recentlyPlayed = LinkedHashMap<String, Long>()
@@ -89,7 +91,7 @@ class PlaybackService : MediaSessionService() {
                 .setEnableFloatOutput(enableFloatOutput)
                 // Скорость и тон считаем сами (качественнее, чем системный звук).
                 .setEnableAudioOutputPlaybackParameters(false)
-                .setAudioProcessorChain(SoundEffectsChain(LevelingAudioProcessor(leveler), bass))
+                .setAudioProcessorChain(SoundEffectsChain(LevelingAudioProcessor(leveler), reverb, bass))
                 .build()
         }
 
@@ -146,6 +148,11 @@ class PlaybackService : MediaSessionService() {
         leveler.enabled = v.normalize
         bass.gainDb = v.bassDb
         bass.frequencyHz = v.bassHz
+        reverb.mix = v.reverbMix
+        reverb.size = v.reverbSize
+        reverb.damping = v.reverbDamping
+        // В большом зале эхо приходит позже.
+        reverb.preDelayMs = 5f + 40f * v.reverbSize
     }
 
     /**
