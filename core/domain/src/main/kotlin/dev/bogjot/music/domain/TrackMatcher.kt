@@ -42,13 +42,17 @@ class TrackMatcher(private val search: SearchProvider) {
             .map { it.normalized() }
     }
 
-    /** Та же песня на SoundCloud — запасной вариант, если YouTube не отдаёт звук. */
-    suspend fun findOnSoundCloud(title: String, artist: String, durationMs: Long?): Match? {
+    /**
+     * Та же песня на SoundCloud — запасной вариант, если YouTube не отдаёт звук. Несколько лучших
+     * (у части песен там только платный звук — тогда пробуем следующую загрузку).
+     */
+    suspend fun findOnSoundCloud(title: String, artist: String, durationMs: Long?): List<Match> {
         val query = "${TextNormalizer.primaryArtist(artist)} ${TextNormalizer.coreTitle(title)}".trim()
-        return search.search(query, SearchSource.SOUNDCLOUD).take(MAX_CANDIDATES)
+        return search.search(query, SearchSource.SOUNDCLOUD).take(MAX_CANDIDATES * 2)
             .map { Match(it, score(title, artist, durationMs, it)).normalized() }
-            .maxByOrNull { it.score }
-            ?.takeIf { it.score >= MIN_SCORE }
+            .filter { it.score >= MIN_SCORE }
+            .sortedByDescending { it.score }
+            .take(MAX_SOUNDCLOUD)
     }
 
     /** Верхние результаты поиска YouTube Music обычно и есть «та самая» версия. */
@@ -64,6 +68,7 @@ class TrackMatcher(private val search: SearchProvider) {
         const val CONFIDENT_SCORE = 0.75
         const val MIN_SCORE = 0.55
         private const val MAX_CANDIDATES = 8
+        private const val MAX_SOUNDCLOUD = 4
         private const val MUSIC_BONUS = 0.05
 
         /** Слова, которые означают «не тот вариант песни», если их нет в исходном названии. */

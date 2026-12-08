@@ -161,7 +161,7 @@ class AppGraph(context: Context) : PlaybackDependencies {
             .map { it.track.ref.url }
             .firstOrNull { YtmAccount.videoIdOf(it) != currentId }
             // На YouTube другой версии нет — та же песня на SoundCloud.
-            ?: runCatching { matcher.findOnSoundCloud(title, artist, durationMs)?.track?.ref?.url }.getOrNull()
+            ?: runCatching { matcher.findOnSoundCloud(title, artist, durationMs).firstOrNull()?.track?.ref?.url }.getOrNull()
     }
 
     override val offlineFiles = OfflineFiles { mediaId ->

@@ -62,8 +62,8 @@ class DesktopLiveTest {
         val ytOk = youtube.any { attempt("YouTube Music «${it.title}»", it.ref.url) }
         println("ИТОГ YouTube: ${if (ytOk) "играет" else "НЕ играет"}")
         val sc = runBlocking { matcher.findOnSoundCloud(title, artist, 200_000) }
-        println("SoundCloud: ${sc?.track?.title} (${sc?.track?.ref?.url}, совпадение ${sc?.score})")
-        val scOk = sc != null && attempt("SoundCloud", sc.track.ref.url)
+        sc.forEach { println("SoundCloud: ${it.track.title} (${it.track.ref.url}, совпадение ${it.score})") }
+        val scOk = sc.any { attempt("SoundCloud ${it.track.ref.url}", it.track.ref.url) }
         println("ИТОГ SoundCloud: ${if (scOk) "играет" else "НЕ играет"}")
         assertTrue("ни YouTube, ни SoundCloud не дали звук", ytOk || scOk)
     }

@@ -302,11 +302,13 @@ class Player(
         }
         val soundCloud = runCatching { matcher.findOnSoundCloud(song.title, song.artist, song.durationMs) }
             .onFailure { AppLog.write("Поиск на SoundCloud не удался: ${it.message}") }
-            .getOrNull() ?: return null
-        return runCatching { resolver.resolve(soundCloud.track.ref.url) }
-            .onSuccess { AppLog.write("Играю с SoundCloud: ${soundCloud.track.ref.url}") }
-            .onFailure { AppLog.write("SoundCloud тоже не отдал звук: ${it.message}") }
-            .getOrNull()
+            .getOrDefault(emptyList())
+        for (match in soundCloud) {
+            val alt = match.track.ref.url
+            runCatching { resolver.resolve(alt) }.onSuccess { AppLog.write("Играю с SoundCloud: $alt"); return it }
+                .onFailure { AppLog.write("SoundCloud не отдал звук ($alt): ${it.message}") }
+        }
+        return null
     }
 
     /** Адрес, который можно играть. Для Spotify — найденная на YouTube Music пара. */
