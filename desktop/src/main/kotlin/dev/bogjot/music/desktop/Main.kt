@@ -27,6 +27,8 @@ import java.awt.Dimension
 import java.io.File
 
 fun main() {
+    // Прокси из Windows / вручную — до любых запросов в сеть.
+    NetProxy.install()
     val graph = AppGraph()
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")?.use { stream ->
         BitmapPainter(Image.makeFromEncoded(stream.readBytes()).toComposeImageBitmap())

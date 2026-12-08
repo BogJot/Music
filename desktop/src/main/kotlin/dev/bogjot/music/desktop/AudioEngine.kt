@@ -135,7 +135,10 @@ class AudioEngine(private val ffmpeg: String?) {
 
         /** Возвращает null, если песня доиграла, или текст ошибки. */
         private fun decode(): String? {
-            val p = ProcessBuilder(command()).start()
+            val p = ProcessBuilder(command()).apply {
+                // ffmpeg сам ходит в интернет только за HLS (SoundCloud) — через тот же прокси.
+                NetProxy.forFfmpeg()?.let { environment()["http_proxy"] = it; environment()["https_proxy"] = it }
+            }.start()
             process = p
             if (cancelled) {
                 p.destroyForcibly()
@@ -165,6 +168,7 @@ class AudioEngine(private val ffmpeg: String?) {
             addAll(listOf("-nostdin", "-hide_banner", "-loglevel", "error"))
             val remote = input.location.startsWith("http")
             if (remote) {
+                NetProxy.forFfmpeg()?.let { addAll(listOf("-http_proxy", it)) }
                 // Если связь оборвалась — ffmpeg переподключается сам.
                 addAll(listOf("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"))
                 input.headers["User-Agent"]?.let { addAll(listOf("-user_agent", it)) }

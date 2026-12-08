@@ -57,6 +57,8 @@ class DesktopUi(val graph: AppGraph) {
     var panel by mutableStateOf(Panel.NONE)
     var message by mutableStateOf<String?>(null)
         private set
+    /** Окно «Подключение» (прокси / VPN). */
+    var showNetwork by mutableStateOf(false)
     private var messageJob: Job? = null
 
     /** Песни, для которых открыт диалог «Новый плейлист» (null — диалог закрыт). */

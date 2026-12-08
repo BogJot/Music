@@ -94,6 +94,7 @@ fun App(ui: DesktopUi) {
             HorizontalDivider(color = Palette.Divider)
             PlayerBar(ui)
         }
+        if (ui.showNetwork) NetworkDialog(ui) { ui.showNetwork = false }
         ui.newPlaylistFor?.let { songs ->
             NameDialog(
                 title = if (songs.isEmpty()) "Новый плейлист" else "Новый плейлист (${songsCount(songs.size)})",
@@ -133,6 +134,7 @@ private fun Sidebar(ui: DesktopUi) {
         NavItem(ui, AppIcons.download, "Скачанные", Screen.Downloads, badge = if (active > 0) "↓$active" else null)
         NavItem(ui, AppIcons.history, "История", Screen.History)
         ActionItem(AppIcons.phone, "Импорт с телефона") { ui.importFromPhone() }
+        ActionItem(AppIcons.globe, "Подключение") { ui.showNetwork = true }
 
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("ПЛЕЙЛИСТЫ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Palette.TextSecondary, modifier = Modifier.weight(1f))

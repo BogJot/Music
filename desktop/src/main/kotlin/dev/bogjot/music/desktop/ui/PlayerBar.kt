@@ -144,7 +144,14 @@ fun PlayerBar(ui: DesktopUi) {
                 )
                 Text(if (duration > 0) formatTime(duration) else "—:—", fontSize = 12.sp, color = Palette.TextSecondary, modifier = Modifier.width(44.dp))
             }
-            state.error?.let { Text(it, color = Palette.Accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            state.error?.let { err ->
+                // Ошибка сети — по нажатию открыть «Подключение».
+                val net = "Подключение" in err
+                Text(
+                    err, color = Palette.Accent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = if (net) Modifier.clickable { ui.showNetwork = true } else Modifier,
+                )
+            }
         }
 
         // Текст, очередь, громкость.

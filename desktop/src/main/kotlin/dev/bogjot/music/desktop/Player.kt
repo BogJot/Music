@@ -352,8 +352,9 @@ class Player(
         }
     }
 
-    private suspend fun fail(song: Song, message: String) {
-        AppLog.write("Ошибка «${song.label}»: $message")
+    private suspend fun fail(song: Song, rawMessage: String) {
+        AppLog.write("Ошибка «${song.label}»: $rawMessage")
+        val message = NetProxy.explain(rawMessage)
         _state.update { it.copy(loading = false, playing = false, error = message) }
         // Не останавливаемся на одной сломанной песне: через пару секунд — следующая.
         delay(SKIP_AFTER_ERROR_MS)
