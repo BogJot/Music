@@ -188,13 +188,28 @@ class AppGraph(context: Context) : PlaybackDependencies {
         appScope.launch { runCatching { syncLiked(force = false) } }
     }
 
-    override val playbackEvents = PlaybackEvents { trackId, item ->
-        appScope.launch {
-            runCatching {
+    /**
+     * События плеера обрабатываются строго по очереди: «сколько звучал» должно прийти к той же
+     * записи журнала, что создало «начал играть».
+     */
+    private val playEventQueue = kotlinx.coroutines.channels.Channel<suspend () -> Unit>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        .also { queue -> appScope.launch { for (event in queue) runCatching { event() } } }
+    private val playIdByMedia = HashMap<String, Long>()
+
+    override val playbackEvents = object : PlaybackEvents {
+        override fun onTrackStarted(trackId: Long?, item: MediaItem) {
+            playEventQueue.trySend {
                 // Трек не из библиотеки (страница исполнителя, лента…) — запоминаем его тихо,
                 // без добавления в «Мои треки», чтобы он попал в историю и статистику.
                 val id = trackId ?: importManager.saveRemote(item.toRemoteTrack(), addToLibrary = false)
-                library.markPlayed(id)
+                playIdByMedia[item.mediaId] = library.markPlayed(id)
+            }
+        }
+
+        override fun onTrackListened(trackId: Long?, item: MediaItem, listenedMs: Long) {
+            playEventQueue.trySend {
+                val playId = playIdByMedia[item.mediaId] ?: return@trySend
+                library.addListened(playId, listenedMs)
             }
         }
     }

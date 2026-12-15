@@ -10,6 +10,14 @@ import dev.bogjot.music.data.db.PlaylistEntity
 import dev.bogjot.music.data.db.PlaylistTrackEntity
 import dev.bogjot.music.data.db.TrackEntity
 import dev.bogjot.music.domain.MoodCategory
+import dev.bogjot.music.domain.RecapAdded
+import dev.bogjot.music.domain.RecapPlay
+import dev.bogjot.music.domain.RecapTrack
+import dev.bogjot.music.domain.YearRecap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 import dev.bogjot.music.domain.TextNormalizer
 import dev.bogjot.music.sources.api.ServiceId
 import kotlinx.coroutines.flow.Flow
@@ -231,11 +239,15 @@ class LibraryRepository(private val db: MusicDatabase) {
         )
     }
 
-    suspend fun markPlayed(trackId: Long) = db.withTransaction {
+    /** Трек начал играть: счётчик и запись в журнал. Возвращает номер записи (для [addListened]). */
+    suspend fun markPlayed(trackId: Long): Long = db.withTransaction {
         val now = System.currentTimeMillis()
         tracks.markPlayed(trackId, now)
         stats.insert(PlayEntity(trackId = trackId, playedAt = now))
     }
+
+    /** Сколько это прослушивание реально звучало. */
+    suspend fun addListened(playId: Long, listenedMs: Long) = stats.addListened(playId, listenedMs)
 
     // ---------- Настроения ----------
 
@@ -279,6 +291,32 @@ class LibraryRepository(private val db: MusicDatabase) {
             topTracks = rows.map { it.track.toModel() to it.plays },
             topArtists = artists,
         )
+    }
+
+    /** Итоги года: цифры и сами треки (чтобы их можно было включить). */
+    suspend fun yearRecap(year: Int, zone: ZoneId = ZoneId.systemDefault()): YearRecapData {
+        val from = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val rows = stats.playsBetween(from, to)
+        val added = tracks.addedBetween(from, to)
+        val models = (rows.map { it.track } + added).distinctBy { it.id }.associate { it.id to it.toModel() }
+        return withContext(Dispatchers.Default) {
+            val recapTracks = models.mapValues { (_, t) -> RecapTrack(t.id, t.title, t.artist, t.artworkUrl, t.durationMs, t.moods) }
+            val recap = YearRecap.compute(
+                year = year,
+                plays = rows.map { RecapPlay(it.playedAt, it.listenedMs, recapTracks.getValue(it.track.id)) },
+                added = added.mapNotNull { e -> e.addedAt?.let { RecapAdded(it, recapTracks.getValue(e.id)) } },
+                zone = zone,
+            )
+            YearRecapData(recap, models)
+        }
+    }
+
+    /** Годы, за которые есть прослушивания (новые первыми); текущий — всегда. */
+    suspend fun recapYears(zone: ZoneId = ZoneId.systemDefault()): List<Int> {
+        val now = LocalDate.now(zone).year
+        val first = stats.firstPlayAt()?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).year } ?: now
+        return (minOf(first, now)..now).reversed().toList()
     }
 
     suspend fun createPlaylist(name: String, sourceUrl: String? = null): Long {
@@ -369,6 +407,9 @@ enum class StatsPeriod(val title: String, val days: Int?) {
     YEAR("Год", 365),
     ALL("Всё время", null),
 }
+
+/** Итоги года и треки из них по id (для «Играть»). */
+data class YearRecapData(val recap: YearRecap, val tracks: Map<Long, Track>)
 
 data class Stats(
     val plays: Int,

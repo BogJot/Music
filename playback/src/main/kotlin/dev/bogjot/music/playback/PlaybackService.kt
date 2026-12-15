@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import dev.bogjot.music.domain.BassBoost
 import dev.bogjot.music.domain.Reverb
+import dev.bogjot.music.domain.ListenTimer
 import dev.bogjot.music.domain.LoudnessLeveler
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.source.ShuffleOrder
@@ -51,6 +52,15 @@ class PlaybackService : MediaSessionService() {
     private lateinit var alternatives: AlternativeSources
     private var extending = false
     private var startReportedForCurrent = false
+    /** Какой трек последним засчитан как начатый (замена ссылки на тот же трек — не новое прослушивание). */
+    private var startedMediaId: String? = null
+
+    /** Сколько реально звучал каждый трек — для итогов года. */
+    private val listenTimer = ListenTimer<MediaItem>(
+        key = { it.mediaId },
+        now = { android.os.SystemClock.elapsedRealtime() },
+        report = { item, ms -> runCatching { events.onTrackListened(PlaybackContract.trackIdOf(item), item, ms) } },
+    )
 
     /** Треки, для которых уже один раз обновляли протухшую ссылку (чтобы не зациклиться). */
     private val refreshedAfterExpiry = mutableSetOf<String>()
@@ -185,6 +195,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        listenTimer.finish()
         mediaSession?.run {
             player.release()
             release()
@@ -206,7 +217,11 @@ class PlaybackService : MediaSessionService() {
     private inner class PlayerListener(private val player: Player) : Player.Listener {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            startReportedForCurrent = false
+            val repeat = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+            // Тот же трек со свежей ссылкой или другой версией — продолжение, а не новое прослушивание.
+            val sameTrack = mediaItem != null && mediaItem.mediaId == startedMediaId && !repeat
+            if (!sameTrack) startReportedForCurrent = false
+            listenTimer.switchTo(mediaItem, newListen = repeat)
             // Очередь заменили целиком (включили плейлист) — перемешиваем её по-умному.
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && player.shuffleModeEnabled) {
                 applySmartShuffle(force = false)
@@ -265,6 +280,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            listenTimer.setPlaying(player.currentMediaItem, isPlaying)
             if (isPlaying) {
                 consecutiveFailures = 0
                 val item = player.currentMediaItem
@@ -272,6 +288,7 @@ class PlaybackService : MediaSessionService() {
                 item?.let { refreshedAfterExpiry.remove(it.mediaId) }
                 if (!startReportedForCurrent) {
                     startReportedForCurrent = true
+                    startedMediaId = item?.mediaId
                     item?.let { runCatching { events.onTrackStarted(PlaybackContract.trackIdOf(it), it) } }
                 }
             }

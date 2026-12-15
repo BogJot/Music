@@ -54,12 +54,14 @@ sealed interface Route {
     data object Login : Route
     data object Settings : Route
     data object Stats : Route
+    data object Recap : Route
+    data class RecapStories(val year: Int) : Route
     data class Artist(val id: String?, val name: String) : Route
     data class Collection(val item: CatalogItem) : Route
     data class MoodPage(val mood: Mood) : Route
 }
 
-private val tabs = listOf(Route.Home, Route.Search, Route.Library)
+private val tabs = listOf(Route.Home, Route.Search, Route.Library, Route.Recap)
 
 @Composable
 fun AppRoot(main: MainViewModel, search: SearchViewModel) {
@@ -104,7 +106,7 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
         containerColor = AppColors.Background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (current != Route.NowPlaying && current != Route.Login) {
+            if (current != Route.NowPlaying && current != Route.Login && current !is Route.RecapStories) {
                 Column {
                     if (player.hasMedia) {
                         MiniPlayer(player, main, onOpen = { push(Route.NowPlaying) })
@@ -114,6 +116,7 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
                         NavTab(tab == Route.Home, R.drawable.ic_home, "Главная") { switchTab(Route.Home) }
                         NavTab(tab == Route.Search, R.drawable.ic_search, "Поиск") { switchTab(Route.Search) }
                         NavTab(tab == Route.Library, R.drawable.ic_library, "Библиотека") { switchTab(Route.Library) }
+                        NavTab(tab == Route.Recap, R.drawable.ic_recap, "Итоги") { switchTab(Route.Recap) }
                     }
                 }
             }
@@ -151,6 +154,9 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
                 Route.Diagnostics -> DiagnosticsScreen(main, onBack = ::pop)
                 Route.Settings -> SettingsScreen(main, onBack = ::pop)
                 Route.Stats -> StatsScreen(main, onBack = ::pop)
+                Route.Recap -> dev.bogjot.music.ui.recap.RecapScreen(main, onOpenStories = { push(Route.RecapStories(it)) })
+                // Истории рисуются поверх всего окна (ниже), тут — ничего, чтобы не тратить батарею.
+                is Route.RecapStories -> Unit
                 is Route.Artist -> ArtistScreen(route.id, route.name, main, onBack = ::pop)
                 is Route.Collection -> CollectionScreen(route.item, main, onBack = ::pop)
                 is Route.MoodPage -> MoodScreen(route.mood, main, onBack = ::pop)
@@ -165,6 +171,11 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
         }
     }
 
+    }
+
+    // Итоги года историями — во весь экран, под строкой состояния тоже.
+    (current as? Route.RecapStories)?.let { route ->
+        dev.bogjot.music.ui.recap.RecapStoriesScreen(main, route.year, onClose = ::pop)
     }
 
     VideoEditorHost(main)

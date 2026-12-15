@@ -38,6 +38,10 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE rating = 1 ORDER BY COALESCE(added_at, last_played_at, 0) DESC")
     suspend fun liked(): List<TrackEntity>
 
+    /** Добавленные в коллекцию за период (для итогов года). */
+    @Query("SELECT * FROM tracks WHERE in_library = 1 AND added_at >= :from AND added_at < :to ORDER BY added_at")
+    suspend fun addedBetween(from: Long, to: Long): List<TrackEntity>
+
     @Query("SELECT * FROM tracks WHERE download_state = 'DONE' ORDER BY title")
     fun observeDownloaded(): Flow<List<TrackEntity>>
 
@@ -222,7 +226,25 @@ interface PlaylistDao {
 interface StatsDao {
 
     @Insert
-    suspend fun insert(play: PlayEntity)
+    suspend fun insert(play: PlayEntity): Long
+
+    @Query("UPDATE plays SET listened_ms = COALESCE(listened_ms, 0) + :ms WHERE id = :id")
+    suspend fun addListened(id: Long, ms: Long)
+
+    /** Прослушивания за период вместе с треками — для итогов года. */
+    @Query(
+        """
+        SELECT p.id AS play_id, p.played_at AS played_at, p.listened_ms AS listened_ms, t.*
+        FROM plays p JOIN tracks t ON t.id = p.track_id
+        WHERE p.played_at >= :from AND p.played_at < :to
+        ORDER BY p.played_at
+        """,
+    )
+    suspend fun playsBetween(from: Long, to: Long): List<PlayWithTrackRow>
+
+    /** Самое раннее прослушивание (с какого года есть итоги). */
+    @Query("SELECT MIN(played_at) FROM plays")
+    suspend fun firstPlayAt(): Long?
 
     @Query(
         """
@@ -249,7 +271,7 @@ interface StatsDao {
 
     @Query(
         """
-        SELECT COUNT(p.id) AS plays, SUM(t.duration_ms) AS duration_ms FROM plays p
+        SELECT COUNT(p.id) AS plays, SUM(COALESCE(p.listened_ms, t.duration_ms)) AS duration_ms FROM plays p
         JOIN tracks t ON t.id = p.track_id
         WHERE p.played_at >= :since
         """,

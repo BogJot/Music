@@ -114,6 +114,16 @@ data class PlayEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     @ColumnInfo(name = "track_id") val trackId: Long,
     @ColumnInfo(name = "played_at") val playedAt: Long,
+    /** Сколько трек реально звучал, мс (null — записи до версии 8: известно только, что включали). */
+    @ColumnInfo(name = "listened_ms") val listenedMs: Long? = null,
+)
+
+/** Одно прослушивание вместе с треком. */
+data class PlayWithTrackRow(
+    @ColumnInfo(name = "play_id") val playId: Long,
+    @ColumnInfo(name = "played_at") val playedAt: Long,
+    @ColumnInfo(name = "listened_ms") val listenedMs: Long?,
+    @androidx.room.Embedded val track: TrackEntity,
 )
 
 /** Трек и сколько раз его слушали. */

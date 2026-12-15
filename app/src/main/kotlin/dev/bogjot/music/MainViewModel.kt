@@ -565,6 +565,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun stats(period: dev.bogjot.music.data.StatsPeriod): dev.bogjot.music.data.Stats = library.stats(period)
 
+    private val recapCache = HashMap<Int, Pair<Long, dev.bogjot.music.data.YearRecapData>>()
+
+    /** Итоги года (пересчитываются не чаще раза в минуту: вкладка и истории берут одно и то же). */
+    suspend fun yearRecap(year: Int): dev.bogjot.music.data.YearRecapData {
+        val now = System.currentTimeMillis()
+        recapCache[year]?.let { (at, data) -> if (now - at < 60_000) return data }
+        return library.yearRecap(year).also { recapCache[year] = now to it }
+    }
+
+    /** Годы, за которые есть итоги (новые первыми). */
+    suspend fun recapYears(): List<Int> = library.recapYears()
+
+    private val artistPhotos = HashMap<String, String?>()
+
+    /** Фото исполнителя из YouTube Music (для итогов года); null — не нашлось точного совпадения. */
+    suspend fun artistPhoto(name: String): String? {
+        val primary = TextNormalizer.primaryArtist(name).ifBlank { name }
+        val key = TextNormalizer.normalize(primary)
+        if (artistPhotos.containsKey(key)) return artistPhotos[key]
+        val found = runCatching {
+            graph.catalogSearch.searchArtists(primary)
+                .firstOrNull { TextNormalizer.normalize(it.title) == key }
+                ?.artworkUrl
+        }.getOrNull()
+        artistPhotos[key] = found
+        return found
+    }
+
     // ---------- Настроения и жанры ----------
 
     /** Кнопки настроений и жанров YouTube Music (грузятся один раз). */

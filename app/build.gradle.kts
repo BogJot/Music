@@ -72,6 +72,11 @@ android {
         }
     }
 
+    testOptions {
+        // Снимки экранов (Robolectric + Roborazzi) берут ресурсы приложения: шрифты, иконки.
+        unitTests.isIncludeAndroidResources = true
+    }
+
     lint {
         // Проверки стиля не должны останавливать сборку личного приложения.
         checkReleaseBuilds = false
@@ -81,6 +86,14 @@ android {
 
 kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+tasks.withType<Test>().configureEach {
+    // Снимки экранов «Итогов года»: ./gradlew :app:testDebugUnitTest -Pscreenshots=true (картинки в build/screenshots).
+    val shots = providers.gradleProperty("screenshots").getOrElse("false")
+    systemProperty("screenshots", shots)
+    systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.path)
+    systemProperty("roborazzi.test.record", shots)
 }
 
 dependencies {
@@ -109,4 +122,15 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.onnxruntime.android)
     implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.roborazzi.junit.rule)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.coil.test)
+    debugImplementation(platform(libs.androidx.compose.bom))
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

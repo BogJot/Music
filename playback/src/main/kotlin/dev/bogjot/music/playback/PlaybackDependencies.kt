@@ -27,6 +27,9 @@ fun interface PlaybackEvents {
      * само запомнит трек по [item] (для истории и статистики).
      */
     fun onTrackStarted(trackId: Long?, item: androidx.media3.common.MediaItem)
+
+    /** Трек сменился или плеер закрылся: сколько он реально звучал (по часам, без пауз). */
+    fun onTrackListened(trackId: Long?, item: androidx.media3.common.MediaItem, listenedMs: Long) {}
 }
 
 /** Скачанные файлы: если трек есть на телефоне, он играет без интернета. */
