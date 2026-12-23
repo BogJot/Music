@@ -81,10 +81,10 @@ const RUK='abcdefghijklmnopqrstuvwxyz234567';
 const LM=X.LM={};
 X.lm=l=>{
   if(LM[l])return LM[l];
-  const A=l==='ru'?RU32:EN,n=A.length,low=A.toLowerCase();
+  const A=l==='ru'?RU32:l==='gem'?X.GEM.r.join?.('')??X.GEM.r:EN,n=A.length,low=A.toLowerCase();
   const words=[],lp=new Map();let tot=0;
-  for(const line of X['W'+l].split('\n')){const k=line.indexOf(':'),z=-(+line.slice(0,k)+.5)/10;
-    for(let w of line.slice(k+1).split(' ')){if(l==='ru'){let s='';for(const c of w)s+=low[RUK.indexOf(c)];w=s}words.push(w);lp.set(w,z);tot+=10**z}}
+  for(const line of X[l==='ru'?'Wru':'Wen'].split('\n')){const k=line.indexOf(':'),z=-(+line.slice(0,k)+.5)/10;
+    for(let w of line.slice(k+1).split(' ')){if(l==='ru'){let s='';for(const c of w)s+=low[RUK.indexOf(c)];w=s}else if(l==='gem'){w=X.g2i(w).map(i=>A[i]??'').join('');if(!w||lp.has(w))continue}words.push(w);lp.set(w,z);tot+=10**z}}
   // частоты букв и n-грамм считаем по синтетическому тексту из слов: точно внутри слова, выборкой на стыках
   const N4=n**4,q=new Float32Array(N4),uni=new Float64Array(n),bi=new Float64Array(n*n),first=new Float64Array(n);
   const ix=words.map(w=>Uint8Array.from(w,c=>low.indexOf(c)));
@@ -105,7 +105,7 @@ X.lm=l=>{
   return LM[l]={l,A,low,n,q,u,ul,bl,lp,words,mean,rmean,fl,bg:-Math.log10(n),maxw:16};
 };
 X.quad=(ix,L)=>{const n=L.n,n3=n*n*n,q=L.q;if(ix.length<4)return L.rmean*1;let h=ix[0]*n*n+ix[1]*n+ix[2],s=0;for(let i=3;i<ix.length;i++){h=(h%n3)*n+ix[i];s+=q[h]}return s/(ix.length-3)};
-X.lidx=(t,L)=>{const o=[];const s=(L.l==='ru'?t.toLowerCase().replace(/ё/g,'е'):t.toLowerCase());for(let i=0;i<s.length;i++){const k=L.low.indexOf(s[i]);if(k>=0)o.push(k)}return o};
+X.lidx=(t,L)=>{const o=[];if(L.l==='gem')return X.g2i(t).filter(x=>typeof x==='number');const s=(L.l==='ru'?t.toLowerCase().replace(/ё/g,'е'):t.toLowerCase());for(let i=0;i<s.length;i++){const k=L.low.indexOf(s[i]);if(k>=0)o.push(k)}return o};
 // Разбиение на слова. ev — десятичный логарифм правдоподобия против случайных букв: чем больше, тем увереннее это речь.
 X.segment=(s,L)=>{
   const n=s.length,best=new Float64Array(n+1).fill(-1e9),back=new Int32Array(n+1),unk=new Uint8Array(n+1);best[0]=0;
@@ -130,8 +130,24 @@ X.rate=t=>{
   // если пробелы есть и они стоят на местах слов, это сильный довод
   const tk=(low.slice(0,2000).match(l==='ru'?/[а-я]+/g:/[a-z]+/g)||[]);
   if(tk.length>1){let q=0;for(const w of tk){const p=L.lp.get(w);q+=p!==undefined?p-w.length*L.bg:-.5-w.length*.35}ev=Math.max(ev,q+Math.min(tk.length*.25,4))}
+  // повторяющийся узор не считается речью: каждая четвёрка букв учитывается один раз
+  if(n>15){const m=Math.min(n,320),u=new Set();for(let i=0;i+4<=m;i++)u.add(s.substr(i,4));const d=u.size/(m-3);if(d<.75&&ev>0)ev*=d*d/.5625}
   return{l,ev,g:ev/Math.max(1,n),n};
 };
+// Распаковка deflate (raw), zlib и gzip без браузерных API
+X.inflate=(b,raw)=>{let p=0;if(!raw){if(b[0]===31&&b[1]===139){const f=b[3];p=10;if(f&4)p+=2+b[p]+(b[p+1]<<8);if(f&8){while(b[p++]);}if(f&16){while(b[p++]);}if(f&2)p+=2}else if((b[0]&15)===8&&((b[0]<<8)+b[1])%31===0)p=2;else throw Error('Это не zlib и не gzip')}
+  let bb=0,bn=0,o=new Uint8Array(Math.max(1024,b.length*4)),n=0;const bits=k=>{while(bn<k){if(p>=b.length)throw Error('Сжатые данные обрываются');bb|=b[p++]<<bn;bn+=8}const v=bb&((1<<k)-1);bb>>>=k;bn-=k;return v};
+  const put=c=>{if(n===o.length){if(n>3e8)throw Error('Слишком большой результат');const q=new Uint8Array(n*2);q.set(o);o=q}o[n++]=c};
+  const tree=L=>{const c=new Uint16Array(16),f=new Uint16Array(16),s=new Uint16Array(L.length);for(const l of L)c[l]++;c[0]=0;for(let i=1;i<16;i++)f[i]=f[i-1]+c[i-1];L.forEach((l,i)=>{if(l)s[f[l]++]=i});return{c,s}};
+  const sym=t=>{let c=0,f=0,i=0;for(let l=1;l<16;l++){c|=bits(1);const k=t.c[l];if(c-k<f)return t.s[i+c-f];i+=k;f=(f+k)<<1;c<<=1}throw Error('Повреждённые сжатые данные')};
+  const LB=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],LX=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0],DB=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577],DX=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  let last;do{last=bits(1);const ty=bits(2);if(ty===0){bb=bn=0;const l=b[p]|b[p+1]<<8;if((l^0xffff)!==(b[p+2]|b[p+3]<<8))throw Error('Повреждённые сжатые данные');p+=4;if(p+l>b.length)throw Error('Сжатые данные обрываются');for(let i=0;i<l;i++)put(b[p++])}
+    else if(ty===3)throw Error('Повреждённые сжатые данные');else{let lt,dt;if(ty===1){const a=[];for(let i=0;i<288;i++)a.push(i<144?8:i<256?9:i<280?7:8);lt=tree(a);dt=tree(Array(30).fill(5))}else{const hl=bits(5)+257,hd=bits(5)+1,hc=bits(4)+4,O=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15],c=Array(19).fill(0);for(let i=0;i<hc;i++)c[O[i]]=bits(3);const ct=tree(c),a=[];while(a.length<hl+hd){const s=sym(ct);if(s<16)a.push(s);else{let v=0,r;if(s===16){v=a[a.length-1];r=3+bits(2)}else r=s===17?3+bits(3):11+bits(7);while(r--)a.push(v)}}lt=tree(a.slice(0,hl));dt=tree(a.slice(hl))}
+      for(;;){const s=sym(lt);if(s<256)put(s);else if(s===256)break;else{const l=LB[s-257]+bits(LX[s-257]),ds=sym(dt),d=DB[ds]+bits(DX[ds]);if(d>n)throw Error('Повреждённые сжатые данные');for(let i=0;i<l;i++)put(o[n-d])}}}}while(!last);
+  X.inflate.end=p;return o.slice(0,n)};
+// Известные форматы файлов по первым байтам
+const MG=[['89504e47','PNG','png'],['ffd8ff','JPEG','jpg'],['47494638','GIF','gif'],['25504446','PDF','pdf'],['504b0304','ZIP (или docx, apk, jar)','zip'],['504b0506','пустой ZIP','zip'],['1f8b08','gzip','gz'],['425a68','bzip2','bz2'],['377abcaf271c','7-Zip','7z'],['526172211a07','RAR','rar'],['fd377a585a00','XZ','xz'],['52494646','RIFF (WAV, WebP, AVI)','wav'],['4f676753','OGG','ogg'],['494433','MP3 с тегами','mp3'],['fffb','MP3','mp3'],['664c6143','FLAC','flac'],['4d546864','MIDI','mid'],['7f454c46','программа Linux (ELF)','elf'],['4d5a','программа Windows (EXE)','exe'],['49492a00','TIFF','tif'],['4d4d002a','TIFF','tif'],['53616c7465645f5f','данные, зашифрованные OpenSSL («Salted__»)','bin'],['53514c69746520','база SQLite','db'],['cafebabe','класс Java','class'],['3c3f786d6c','XML','xml'],['424d','BMP','bmp'],['00000100','иконка ICO','ico'],['1a45dfa3','WebM или MKV','mkv'],['85020c03','PGP, зашифрованное сообщение','gpg']];
+X.magicOf=b=>{const h=X.hex(b.slice(0,16));for(const[m,n,e]of MG)if(h.startsWith(m)){if(e==='bmp'&&(b.length<26||(b[2]|b[3]<<8|b[4]<<16)>b.length+16))continue;if(m.length<=4&&e!=='bmp'&&b.length<64)continue;return{n,e}}if(h.slice(8,16)==='66747970')return{n:'MP4 или HEIC',e:'mp4'};if(b.length>262&&X.b2s(b.slice(257,262))==='ustar')return{n:'TAR',e:'tar'};return null};
 // Доля печатных символов
 X.printable=s=>{if(!s.length)return 0;let g=0,n=0;for(const ch of s){const c=ch.codePointAt(0);n++;if(c===10||c===13||c===9||c>31&&c<127||c>0x3ff&&c<0x460||c>0x1fff&&c<0x2070||c>0x20ff&&c<0x3000||c>0x169f&&c<0x16ff||c>=0x1f000&&c<0x1fbff||c===0xab||c===0xbb||c===0xa0||c===0xb0)g++}return g/n};
 };
