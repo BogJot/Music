@@ -3,6 +3,7 @@
 const CAT=[['sign','Азбуки и знаки'],['code','Кодировки'],['num','Числа'],['text','Игры с текстом'],['sub','Замена'],['poly','Ключ-слово (многоалфавитные)'],['grid','Таблицы и квадраты'],['perm','Перестановки'],['key','Книжные'],['mach','Машины и механизмы'],['mod','Побитовые и веб'],['rune','Руны и редкие азбуки']];
 const SAMPLE='THE KEY IS HIDDEN BEHIND THE THIRD DOOR';
 let api;
+const GM=[['Морзе','morse'],['двоич','bin'],['Брайль','braille'],['руны','gem'],['Brainfuck','bf'],['JWT','jwt'],['числа','a1z26'],['hex','hex'],['ADFGVX','adfgvx'],['Base32','b32'],['Base64','b64'],['Ascii85','b85']];
 U.open=(id,p)=>{U.show('ciphers');api.pick(id,p);U.jump()};
 // Поля параметров шифра; get() отдаёт значения
 U.form=(ps,vals,on)=>{const v={},box=h('.row'),rows=[];for(const d of ps)v[d.k]=vals&&vals[d.k]!==undefined?vals[d.k]:d.v;
@@ -16,7 +17,7 @@ U.form=(ps,vals,on)=>{const v={},box=h('.row'),rows=[];for(const d of ps)v[d.k]=
     rows.push([d,e]);box.append(e)}
   for(const[d,e]of rows)e.hidden=!!(d.if&&!d.if(v));return{box,v}};
 U.tab('ciphers','Шифры',root=>{
-let cur=X.by[U.store.get('cipher','caesar')]||X.reg[0],mode='dec',form,saved={};
+let cur=X.by[U.store.get('cipher','')||GM.find(([k])=>U.guess(U.text).includes(k))?.[1]||'caesar']||X.reg[0],mode='dec',form,saved={};
 const q=h('input',{type:'search',id:'cq',placeholder:`Поиск среди ${X.reg.length} шифров`}),list=h('.list'),items=h('div'),box=h('div'),out=h('div'),br=h('div');
 const pick=h('select',{id:'cpick',onchange:()=>show(pick.value)});
 for(const[c,n]of CAT){const g=h('optgroup',{label:n});for(const e of X.reg)if(e.cat===c)g.append(h('option',{value:e.id},e.n));pick.append(g)}

@@ -25,12 +25,12 @@ const SRC=()=>'self.X={};'+__ENG.map(f=>`(${f})(self.X);`).join('\n')+
 let url,idle=[];
 const spawn=()=>{url||=URL.createObjectURL(new Blob([SRC()],{type:'text/javascript'}));return new Worker(url)};
 U.warm=()=>{try{if(!idle.length)idle.push(spawn())}catch{}};
-U.job=(f,a,tick,seed)=>{let w,stop;const p=new Promise((ok,no)=>{
+U.job=(f,a,tick,seed)=>{let w,stop,end;const p=new Promise((ok,no)=>{
   const local=()=>setTimeout(async()=>{try{if(seed!==undefined)X.seed(seed);ok(await X.W[f](...a,()=>{}))}catch(x){no(x)}},30);
   try{w=idle.pop()||spawn()}catch{return local()}
-  stop=()=>{w.terminate();no(Object.assign(Error('Остановлено'),{stop:true}))};
-  w.onmessage=e=>{const d=e.data;if('r'in d){if(idle.length<2)idle.push(w);else w.terminate();ok(d.r)}else if('e'in d){if(idle.length<2)idle.push(w);else w.terminate();no(Error(d.e))}else tick&&tick(d.l,d.p)};
-  w.onerror=e=>{w.terminate();no(Error(e.message||'Фоновый поток остановился'))};
+  stop=()=>{if(end)return;end=1;w.terminate();no(Object.assign(Error('Остановлено'),{stop:true}))};
+  w.onmessage=e=>{const d=e.data;if('r'in d||'e'in d)end=1;if('r'in d){if(idle.length<2)idle.push(w);else w.terminate();ok(d.r)}else if('e'in d){if(idle.length<2)idle.push(w);else w.terminate();no(Error(d.e))}else tick&&tick(d.l,d.p)};
+  w.onerror=e=>{end=1;w.terminate();no(Error(e.message||'Фоновый поток остановился'))};
   w.postMessage({f,a,seed})});p.stop=()=>stop&&stop();return p};
 // Полоса хода и кнопка «Стоп». run(box, n=>обещание) сама убирает прошлый запуск в той же области
 U.run=async(box,make,done)=>{box.job?.stop?.();const bar=h('i',{'aria-hidden':'true'}),lab=h('span',null,'Считаю…'),stop=h('button.b',{onclick:()=>j.stop?.()},'Стоп');const p=h('.prog',null,lab,bar,stop);box.replaceChildren(p);

@@ -85,6 +85,8 @@ X.lm=l=>{
   const words=[],lp=new Map();let tot=0;
   for(const line of X[l==='ru'?'Wru':'Wen'].split('\n')){const k=line.indexOf(':'),z=-(+line.slice(0,k)+.5)/10;
     for(let w of line.slice(k+1).split(' ')){if(l==='ru'){let s='';for(const c of w)s+=low[RUK.indexOf(c)];w=s}else if(l==='gem'){w=X.g2i(w).map(i=>A[i]??'').join('');if(!w||lp.has(w))continue}words.push(w);lp.set(w,z);tot+=10**z}}
+  // слова загадок, которых нет в частотном словаре
+  if(l!=='gem')for(const w of(l==='ru'?'ребус ребусы морзе широта долгота шифровка':'sos cypher pgp rsa tor riddles spectrogram stego outguess').split(' '))if(!lp.has(w)){const z=w==='sos'?-3.6:-4.8;words.push(w);lp.set(w,z);tot+=10**z}
   // частоты букв и n-грамм считаем по синтетическому тексту из слов: точно внутри слова, выборкой на стыках
   const N4=n**4,q=new Float32Array(N4),uni=new Float64Array(n),bi=new Float64Array(n*n),first=new Float64Array(n);
   const ix=words.map(w=>Uint8Array.from(w,c=>low.indexOf(c)));

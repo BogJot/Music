@@ -28,7 +28,7 @@ const LOOK=[
 ['Точки шрифта Брайля','Брайль, русский и английский.',['braille'],/[\u2800-\u28ff]/],
 ['Значки, фигурки, уголки, точки в клетках','Масонский шифр, флажки, жесты и другие рисованные азбуки. Нажимайте похожие знаки.',['tab:signs'],null],
 ['Странные пробелы или текст кажется пустым','Невидимые символы, пробелы и табуляции.',['zerow','wspace'],/[\u200b-\u200f\u2060-\u2064\ufeff\u00ad]|\t.*\t|[ ]{2}.*[ ]{2}/],
-['Сплошные + - < > [ ] . ,','Программа на языке Brainfuck. «Ook!» это он же.',['bf','ook'],/^[+\-<>[\].,\s]{12,}$/],
+['Сплошные + - < > [ ] . ,','Программа на языке Brainfuck. «Ook!» это он же.',['bf','ook'],/^(?=[^]*[+[>])[+\-<>[\].,\s]{12,}$/],
 ['Знак % и две цифры или буквы','Адрес страницы, закодированный для ссылки.',['url'],/(?:%[0-9a-f]{2}){2}/i],
 ['Три куска через точку, начало eyJ','Токен JWT. Содержимое читается без ключа.',['jwt'],/^\s*eyJ[\w-]+\.[\w-]+/],
 ['Начало U2FsdGVkX1','OpenSSL или CryptoJS с паролем.',['key:aes'],/^\s*U2FsdGVkX1/],
@@ -75,10 +75,10 @@ const box=h('div');let part,api={};
 const look=()=>{const q=h('input',{type:'search',id:'hintQ',placeholder:'например: точки, цифры, руны'}),tb=h('tbody'),all=h('tbody'),fit=h('div');
   const draw=t=>{const s=q.value.trim().toLowerCase(),m=r=>{try{return!!(t.trim()&&t.length<20000&&r[3]&&r[3].test(t.trim()+(r[0].startsWith('Квадрат')?'\n':'')))}catch{return false}};const L=LOOK.filter(r=>!s||(r[0]+' '+r[1]).toLowerCase().includes(s)).map(r=>[r,m(r)]).sort((a,b)=>b[1]-a[1]);
     fit.replaceChildren(...(L.some(x=>x[1])?[U.msg('Подходящее к вашему тексту стоит первым и отмечено.')]:[]));
-    tb.replaceChildren(...L.map(([r,y])=>h('tr',null,h('td',null,y?h('b',null,r[0]):r[0],y?[' ',h('span.hi',null,'подходит')]:null),h('td',null,r[1]),h('td',null,h('.row',null,r[2].map(link))))));
+    tb.replaceChildren(...L.map(([r,y])=>h('tr',null,h('td',null,y?h('b',null,r[0]):r[0],y?h('.fit',null,'Подходит'):null),h('td',null,r[1]),h('td',null,h('.row',null,r[2].map(link))))));
     all.replaceChildren(...X.reg.filter(c=>c.h&&(!s||(c.n+' '+c.h).toLowerCase().includes(s))).map(c=>h('tr',null,h('td',null,h('button.lnk',{onclick:()=>{U.open(c.id);U.jump()}},c.n)),h('td',null,c.h))))};
   q.oninput=()=>draw(U.text);api.input=draw;
-  return[U.f('Что вы видите',q,'.wide'),fit,h('table.stack',null,h('thead',null,h('tr',null,['На что похоже','Что это бывает','Чем открыть'].map(x=>h('th',null,x)))),tb),h('details',null,h('summary',null,'Приметы каждого шифра'),h('table.stack',null,h('thead',null,h('tr',null,h('th',null,'Шифр'),h('th',null,'Как узнать'))),all))]};
+  return[U.f('Что вы видите',q,'.wide'),h('.fitm',null,fit),h('table.stack',null,h('thead',null,h('tr',null,['На что похоже','Что это бывает','Чем открыть'].map(x=>h('th',null,x)))),tb),h('details',null,h('summary',null,'Приметы каждого шифра'),h('table.stack',null,h('thead',null,h('tr',null,h('th',null,'Шифр'),h('th',null,'Как узнать'))),all))]};
 const plan=()=>{const done=new Set(U.store.get('plan',[])),cnt=h('p',{'aria-live':'polite'}),tot=PLAN.reduce((a,g)=>a+g[1].length,0),boxes=[];const c=()=>cnt.textContent=`Проверено ${done.size} из ${tot}.`;c();
   const el=PLAN.map(([g,L])=>[h('h3',null,g),h('ul.plan',null,L.map(([n,d,l])=>{const k=U.chk(n,done.has(n),v=>{v?done.add(n):done.delete(n);U.store.set('plan',[...done]);c()});boxes.push(k.box);return h('li',null,k,h('p',null,d),l.length?h('.row',null,l.map(link)):null)}))]);
   return[h('p',null,'Список того, где прячут в загадках такого рода. Отмечайте проверенное, отметки сохраняются на этом устройстве.'),cnt,el,h('.row',null,h('button.b',{onclick:()=>{done.clear();U.store.set('plan',[]);boxes.forEach(b=>b.checked=false);c()}},'Снять отметки'))].flat(3)};
