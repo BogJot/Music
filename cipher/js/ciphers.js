@@ -197,6 +197,8 @@ const GLA=[...'ⰀⰁⰂⰃⰄⰅⰆⰇⰈⰊⰍⰎⰏⰐⰑⰒⰓⰔⰕⰖⰗ�
 C({id:'glag',n:'Глаголица',cat:'rune',d:'Самая древняя славянская азбука в обычные буквы.',ex:'ⰔⰎⰑⰂⰑ',enc:t=>[...t.toUpperCase().replace(/Ё|Э/g,'Е').replace(/Й/g,'И').replace(/Ы/g,'ЪИ').replace(/Щ/g,'ШТ')].map(c=>{const i=GLR.indexOf(c);return i>=0?GLA[c==='З'?8:i]:c}).join(''),dec:t=>[...t.toUpperCase()].map(c=>{const i=GLA.indexOf(c);return i>=0?GLR[i]:c==='Ⰹ'||c==='Ⰺ'?'И':c==='Ⱋ'?'Щ':c}).join('')});
 const SGA=['ᔑ','ʖ','ᓵ','↸','ᒷ','⎓','⊣','⍑','╎','⋮','ꖌ','ꖎ','ᒲ','リ','𝙹','!¡','ᑑ','∷','ᓭ','ℸ','⚍','⍊','∴','̇/','||','⨅'];
 C({id:'sga',n:'Галактический алфавит (Minecraft)',cat:'rune',d:'Буквы стола зачарования.',h:'Знаки ᔑ ʖ ᓵ ↸ ᒷ ⎓ ∷.',ex:'⍑ᒷꖎꖎ𝙹',enc:t=>[...t.toLowerCase()].map(c=>{const i=c.charCodeAt(0)-97;return i>=0&&i<26?SGA[i]:c}).join(''),dec:t=>{t=t.replace(/ℸ\s?̣/g,'ℸ').replace(/ ̇\//g,'̇/');let o='';for(let i=0;i<t.length;){const k=SGA.findIndex(s=>t.startsWith(s,i));if(k>=0){o+=EN[k];i+=SGA[k].length}else{o+=t[i];i+=t.codePointAt(i)>65535?2:1}}return o}});
+const WD=[...'✌👌👍👎☜☞☝☟✋☺😐☹💣☠⚐🏱✈☼💧❄🕆✞🕈✠✡☪♋♌♍♎♏♐♑♒♓🙰🙵●❍■□🞐❑❒⬧⧫◆❖⬥⌧⮹⌘'],WL='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+C({id:'wing',n:'Wingdings',cat:'sign',d:'Шрифт со значками вместо букв.',h:'Ладони, флажки, знаки зодиака и квадратики вперемешку: ✌ ☜ ♋ ♏ ❒.',ex:'☞♋●●◆ 👎♏❖●',enc:t=>[...t].map(c=>{const i=WL.indexOf(c);return i>=0?WD[i]:c}).join(''),dec:t=>[...t.replace(/[\ufe0e\ufe0f]/g,'')].map(c=>{const i=WD.indexOf(c);return i>=0?WL[i]:c}).join('')});
 };
 (globalThis.__ENG=globalThis.__ENG||[]).push(F);F(globalThis.X=globalThis.X||{});
 })();
