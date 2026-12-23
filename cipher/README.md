@@ -34,4 +34,4 @@
 ## Чужое
 
 - `js/lang.js`: частоты слов из [wordfreq](https://github.com/rspeer/wordfreq) (Robyn Speer), данные CC BY-SA 4.0. Файл с этими данными распространяется на тех же условиях.
-- `vendor/`: crypto-js 4.2.0, OpenPGP.js 6.3.3, jsQR 1.4.0, @zxing/library 0.21.3. Лицензии лежат в `vendor/licenses/`.
+- `vendor/`: crypto-js 4.2.0, OpenPGP.js 6.3.3, jsQR 1.4.0, @zxing/library 0.21.3. Лицензии лежат в `vendor/licenses/`. Если папки `vendor/` рядом нет, те же версии загружаются с jsDelivr.

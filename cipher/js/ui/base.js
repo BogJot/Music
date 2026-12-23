@@ -58,7 +58,18 @@ U.sel=(opts,v,on,id)=>{const s=h('select',{id,onchange:()=>on&&on(s.value)},opts
 U.seg=(items,v,on,label)=>{const w=h('.seg',{role:'group','aria-label':label});const set=x=>{for(const b of w.children)b.setAttribute('aria-pressed',b.dataset.v===x)};for(const[a,b]of items)w.append(h('button',{'data-v':a,onclick:()=>{set(a);on(a)}},b));set(v);w.set=set;return w};
 U.head=(t,p)=>[h('h2',null,t),p&&h('p.lead',null,p)];
 U.deb=(f,ms)=>{let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(...a),ms)}};
-U.scripts={};U.need=src=>U.scripts[src]||=new Promise((ok,no)=>{const s=h('script',{src,onload:ok,onerror:()=>{delete U.scripts[src];no(Error('Не загрузился файл '+src))}});document.head.append(s)});
+// Библиотеки лежат в vendor/. Если страница открыта без этой папки, те же версии берутся с jsDelivr
+const NPM='https://cdn.jsdelivr.net/npm/',tag=(src,integrity)=>new Promise((ok,no)=>document.head.append(h('script',{src,integrity,crossorigin:integrity&&'anonymous',onload:ok,onerror:()=>no(Error('Не загрузилась библиотека '+src.split('/').pop()+'. Проверьте интернет и попробуйте ещё раз.'))})));
+const LIB={'vendor/crypto-js.js':['CryptoJS',['crypto-js@4.2.0/crypto-js.js','sha384-57VRFGvLpSky5EqUImBJSOkJI+6xYMONZqn8Zh70E+1DyMPpN1vQkaJaN4YqRmln']],
+  'vendor/openpgp.min.js':['openpgp',['openpgp@6.3.3/dist/openpgp.min.js','sha384-jKDuyUFRJ2AxmzMjqWxr0OAs3+6BqnZdQLftfRT1KEXtBjeUgg1rX8rI0bvd/z9f']],
+  'vendor/qr.js':['__LIB_qr',['jsqr@1.4.0/dist/jsQR.js','sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx'],['@zxing/library@0.21.3/umd/index.min.js','sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB']]};
+const has=n=>!!globalThis[n];
+const cdn=src=>Promise.all(LIB[src].slice(1).map(([u,x])=>tag(NPM+u,x)));
+U.scripts={};U.need=src=>U.scripts[src]||=(async()=>{const n=LIB[src][0];if(has(n))return;await tag(src).catch(()=>{});if(has(n))return;
+  // распознавание кодов идёт в фоновом потоке, он загружает библиотеки сам
+  if(n==='__LIB_qr')globalThis.__LIB_qr=function(){importScripts('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js','https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js')};
+  else await cdn(src)})().catch(e=>{delete U.scripts[src];throw e});
+U.cdn=cdn;
 
 // ---- ввод и шаги
 const inp=()=>$('#in');

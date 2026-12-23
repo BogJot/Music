@@ -19,7 +19,8 @@ const decode=async(b,name)=>{const n=X.magicOf(b)?.n||'';try{if(n==='PNG')return
 const{map,lum,small}=X.px;
 
 // ---- QR и штрихкоды
-const codes=im=>{let j;const p=U.need('vendor/qr.js').then(()=>j=U.job('codes',[slim(im)],(l,v)=>p.tick?.(l,v),undefined,'qr'));p.stop=()=>j?.stop();return p};
+// Если фоновому потоку не дали загрузить библиотеку, коды ищутся прямо на странице
+const codes=im=>{let j;const p=U.need('vendor/qr.js').then(()=>j=U.job('codes',[slim(im)],(l,v)=>p.tick?.(l,v),undefined,'qr')).catch(e=>{if(!/importScripts/.test(e.message))throw e;return U.cdn('vendor/qr.js').then(()=>X.W.codes(slim(im),()=>{}))});p.stop=()=>j?.stop();return p};
 
 // ---- «Обзор»: всё, что находится само
 const link=v=>/^https?:\/\/\S+$/i.test(v)?h('a',{href:v,target:'_blank',rel:'noopener noreferrer'},v):null;
