@@ -21,8 +21,8 @@ button,select,input,textarea{font:inherit;color:inherit}
 .top{position:relative;background:var(--band);color:#fff;padding:22px var(--gut) 20px;padding-top:max(22px,env(safe-area-inset-top));overflow:hidden}
 .top .wrap{position:relative}
 .cicada{position:absolute;right:max(-30px,calc(50vw - 700px));top:-64px;height:560px;width:auto;opacity:1}
-.cicada .w1{fill:var(--band2)}.cicada .w2{fill:#0000002b}.cicada .b{fill:#1b0506}
-.cicada .v{fill:none;stroke:#ffffff2e;stroke-width:2}.cicada .l{fill:none;stroke:#1b0506;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.cc-w1{fill:var(--band2)}.cc-w2{fill:#0000002b}.cc-b{fill:#1b0506}
+.cc-v{fill:none;stroke:#ffffff2e;stroke-width:2}.cc-l{fill:none;stroke:#1b0506;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
 .brand{margin-bottom:14px}.brand h1{font-size:clamp(30px,4.4vw,46px)}
 .brand p{margin:4px 0 0;color:#ffdcd8}
 .inp{background:var(--paper);color:var(--ink);max-width:900px;padding:4px}
@@ -33,6 +33,7 @@ button,select,input,textarea{font:inherit;color:inherit}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:4px 8px 6px 12px;font-size:14px;color:var(--dim)}
 #live{flex:1 1 240px}.btns{display:flex;flex-wrap:wrap;gap:2px}
 .bar button,.lnk{border:0;background:none;min-height:44px;padding:0 10px;color:var(--red);font-weight:500;cursor:pointer;font-size:15px;white-space:nowrap}
+td .lnk{margin:-11px -10px}
 .bar button:hover,.lnk:hover{text-decoration:underline}.bar button:disabled{color:var(--dim);opacity:.6;cursor:default;text-decoration:none}
 .steps{display:flex;gap:4px 0;flex-wrap:wrap;padding:0 8px;font-size:14px}.steps:empty{display:none}
 .steps button{border:0;background:none;padding:0 6px;min-height:36px;cursor:pointer;color:var(--dim);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -49,7 +50,7 @@ main>section[hidden]{display:none}
 
 .row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:14px}
 .f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--dim)}
-.f.grow{flex:1 1 220px}.f.wide{flex-basis:100%}
+.f.grow{flex:1 1 220px}.f.wide{flex-basis:100%}:not(.row)>.f.wide+*{margin-top:12px}
 input[type=text],input[type=number],input[type=date],input[type=search],select,textarea.a{min-height:44px;font-size:16px;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:8px 10px;border-radius:2px;width:100%}
 textarea.a{font-family:var(--mono);resize:vertical;overflow-wrap:anywhere}
 input[type=number]{width:110px}select{padding-right:4px}

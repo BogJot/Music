@@ -305,10 +305,16 @@ X.codeViterbi=(s,codes,L,wd=400)=>{const n=L.n,t3=T3(L),q=L.q,by=new Map();let m
   for(let p=0;p<N;p++){if(!B[p])continue;let st=[...B[p].values()];if(st.length>wd){st.sort((x,y)=>y.s-x.s);st.length=wd}
     for(let k=1;k<=mx&&p+k<=N;k++){const ls=by.get(s.substr(p,k));if(!ls)continue;const M=B[p+k]||(B[p+k]=new Map());for(const b of st)for(const r of ls){const x=(b.a*n+b.b)*n+b.d;const v=b.s+(b.c>2?q[x*n+r]-t3[x]:L.ul[r]),id=(b.b*n+b.d)*n+r,o=M.get(id);if(!o||o.s<v)M.set(id,{s:v,a:b.b,b:b.d,d:r,c:b.c+1,up:b,r})}}B[p]=null}
   if(!B[N])return[];return[...B[N].values()].sort((x,y)=>y.s-x.s).slice(0,12).map(b=>{let o='',z=b;while(z.up){o=L.A[z.r]+o;z=z.up}return{t:o,s:b.s}})};
+// то же по целым словам из словаря: Морзе и числа без пробелов читаются многими способами, слова отсекают лишние
+X.wordViterbi=(s,codes,L,K=30)=>{const by=new Map(codes.map(([c,i])=>[i,c]).reverse()),tr=new Map(),N=s.length;let mx=0;
+  for(const w of L.words){if(w.length===1&&!(L.n>26?'авикосуя':'ai').includes(w))continue;let k='';for(const c of w){const z=by.get(L.low.indexOf(c));if(!z||(k+=z).length>N){k='';break}}if(!k)continue;mx=Math.max(mx,k.length);const e=tr.get(k);e?e.push(w):tr.set(k,[w])}
+  const B=Array.from({length:N+1},()=>[]);B[0]=[{s:0,w:'',up:null}];const cut=(M,k)=>{M.sort((x,y)=>y.s-x.s);if(M.length>k)M.length=k;return M};
+  for(let p=0;p<N;p++){if(!B[p].length)continue;const F=cut(B[p],K);for(let k=1;k<=mx&&p+k<=N;k++){const ws=tr.get(s.substr(p,k));if(!ws)continue;const M=B[p+k];for(const up of F)for(const w of ws)M.push({s:up.s+L.lp.get(w),w,up});if(M.length>400)cut(M,K)}}
+  return cut(B[N],K).map(b=>{const r=[];for(let z=b;z.up;z=z.up)r.unshift(z.w);return{t:r.join(' ').toUpperCase(),s:b.s}})};
 X.crackGlue=(t,o={},tick=nop)=>{ // слитная запись
   const out=[];const m=X.morseBits?.(t);const s=t.replace(/[\s/|]/g,'');const u=X.uniq([...s].join(''));
   for(const l of o.l&&o.l!=='auto'?[o.l]:['en','ru']){const L=X.lm(l);
-    const go=(str,codes,nm)=>{tick(nm+' без пробелов',.5);for(const r of X.codeViterbi(str,codes,L).slice(0,6))out.push(mk(`${nm} без разделителей, ${l==='ru'?'русский':'английский'}`,null,null,r.t,str.length*.16+1))};
+    const go=(str,codes,nm)=>{tick(nm+' без пробелов',.5);const nl=`${nm} без разделителей, ${l==='ru'?'русский':'английский'}`,W=str.length<1500?X.wordViterbi(str,codes,L):[],e0=W.length?evOf(W[0].t):0;for(const r of W)out.push(mk(nl+', по словам',null,null,r.t,str.length*.16+1,e0+r.s-W[0].s));for(const r of X.codeViterbi(str,codes,L).slice(0,6))out.push(mk(`${nm} без разделителей, ${l==='ru'?'русский':'английский'}`,null,null,r.t,str.length*.16+1))};
     const g=s.replace(/[·•∙●*•]/g,'.').replace(/[—–−_]/g,'-');
     const mc=[...X.MORSE[l]].filter(([c])=>L.A.includes(c)).map(([c,k])=>[k,L.A.indexOf(c)]);
     if(/^[.-]+$/.test(g)&&g.length>3){go(g,mc,'Морзе')}

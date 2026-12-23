@@ -1,4 +1,4 @@
-// jsQR 1.4.0 (Apache-2.0) и @zxing/library 0.21.3 (MIT) без изменений, внутри одной функции:
+// jsQR 1.4.0 и @zxing/library 0.21.3 (лицензии в licenses/) без изменений, внутри одной функции:
 // так их исходник можно передать в фоновый поток, даже если страница открыта с диска.
 globalThis.__LIB_qr=function(){
 (function webpackUniversalModuleDefinition(root, factory) {
