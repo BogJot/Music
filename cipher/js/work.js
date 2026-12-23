@@ -10,6 +10,7 @@ X.W={
   vig:by(X.crackVig),mono:by(X.crackMono),dict:by(X.crackDict),column:by(X.crackColumn),routes:by(X.crackRoutes),square:by(X.crackSquare),hill:by(X.crackHill),enigma:by(X.crackEnigma),gem:by(X.crackGem),glue:by(X.crackGlue),
   homo:(t,o,tick)=>best(X.crackMono(t,{...o},tick)),
   xor:(b,o,tick)=>best(X.crackXor(b,o,tick)),
+  codes:(im,tick)=>X.codes(im,tick),
   brute:(id,t,p)=>{const e=X.by[id],q={};for(const d of e.p)q[d.k]=d.v;return e.brute(t,{...q,...p}).map(r=>{const a=X.rate(r.t);return{...r,id,ev:a.l?a.ev:-9,s:a.l?a.ev:-9,lang:a.l}}).sort((a,b)=>b.s-a.s)},
   crib:(t,c,o)=>X.crib(t,c,o),anagram:(t,o)=>X.anagram(t,o),mask:(m,o)=>X.mask(m,o),
   zip:(b,o,tick)=>X.zipCrack(b,words(o),tick),

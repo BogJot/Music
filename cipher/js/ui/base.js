@@ -22,12 +22,13 @@ U.save=async(name,data)=>{const b=data instanceof Blob?data:new Blob([data]);
 // ---- фоновые потоки
 const SRC=()=>'self.X={};'+__ENG.map(f=>`(${f})(self.X);`).join('\n')+
 `;onmessage=async e=>{const{f,a,seed}=e.data;let last=0;const tick=(l,p)=>{const n=Date.now();if(n-last>90){last=n;postMessage({l,p})}};try{if(seed!==undefined)X.seed(seed);postMessage({r:await X.W[f](...a,tick)})}catch(x){postMessage({e:x&&x.message||String(x)})}};`;
-let url,idle=[];
-const spawn=()=>{url||=URL.createObjectURL(new Blob([SRC()],{type:'text/javascript'}));return new Worker(url)};
-U.warm=()=>{try{if(!idle.length)idle.push(spawn())}catch{}};
-U.job=(f,a,tick,seed)=>{let w,stop,end;const p=new Promise((ok,no)=>{
+// Потоки с дополнительной библиотекой (lib) живут отдельно: исходник берётся из функции __LIB_<имя>
+const urls={},pool={};
+const spawn=(lib='')=>new Worker(urls[lib]||=URL.createObjectURL(new Blob([lib&&`self.__LIB_${lib}=${globalThis['__LIB_'+lib]};\n`,SRC()],{type:'text/javascript'})));
+U.warm=()=>{try{const idle=pool['']||=[];if(!idle.length)idle.push(spawn())}catch{}};
+U.job=(f,a,tick,seed,lib='')=>{let w,stop,end;const idle=pool[lib]||=[];const p=new Promise((ok,no)=>{
   const local=()=>setTimeout(async()=>{try{if(seed!==undefined)X.seed(seed);ok(await X.W[f](...a,()=>{}))}catch(x){no(x)}},30);
-  try{w=idle.pop()||spawn()}catch{return local()}
+  try{w=idle.pop()||spawn(lib)}catch{return local()}
   stop=()=>{if(end)return;end=1;w.terminate();no(Object.assign(Error('Остановлено'),{stop:true}))};
   w.onmessage=e=>{const d=e.data;if('r'in d||'e'in d)end=1;if('r'in d){if(idle.length<2)idle.push(w);else w.terminate();ok(d.r)}else if('e'in d){if(idle.length<2)idle.push(w);else w.terminate();no(Error(d.e))}else tick&&tick(d.l,d.p)};
   w.onerror=e=>{end=1;w.terminate();no(Error(e.message||'Фоновый поток остановился'))};

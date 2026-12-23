@@ -6,7 +6,7 @@ root.append(...U.head('Файлы','Метаданные, скрытые дан�
 let hist=[],cur=null,part='';
 const size=n=>n<1024?n+' байт':n<1048576?(n/1024).toFixed(1).replace('.',',')+' КБ':(n/1048576).toFixed(1).replace('.',',')+' МБ';
 const keys=()=>String(U.store.get('keys','')||'').split(/[\s,;]+/).filter(Boolean);
-const slim=im=>({w:im.w,h:im.h,data:im.data,alpha:im.alpha});
+const slim=im=>({w:im.w,h:im.h,data:im.data,alpha:im.alpha,lossy:im.lossy});
 const safe=n=>n.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,80)||'файл';
 
 // ---- картинка на холсте
@@ -16,19 +16,10 @@ const decode=async(b,name)=>{const n=X.magicOf(b)?.n||'';try{if(n==='PNG')return
   if(!/JPEG|RIFF|ICO|GIF|PNG|BMP|HEIC|иконка/.test(n)&&!/\.(avif|webp|heic)$/i.test(name))return null;
   let bm;try{bm=await createImageBitmap(new Blob([b]))}catch{return null}
   const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bm,0,0);const d=x.getImageData(0,0,c.width,c.height);let al=false;for(let i=3;i<d.data.length;i+=4)if(d.data[i]<255){al=true;break}return{w:c.width,h:c.height,data:d.data,alpha:al,lossy:true}};
-const map=(im,f)=>{const s=im.data,d=new Uint8ClampedArray(im.w*im.h*4);for(let i=0;i<d.length;i+=4){const v=f(s[i],s[i+1],s[i+2],s[i+3],i);if(typeof v==='number')d[i]=d[i+1]=d[i+2]=v;else{d[i]=v[0];d[i+1]=v[1];d[i+2]=v[2]}d[i+3]=255}return{w:im.w,h:im.h,data:d}};
-const lum=(r,g,b)=>(r*299+g*587+b*114)/1000;
-const small=(im,m)=>{const k=Math.max(im.w,im.h)/m;if(k<=1)return im;const w=Math.max(1,Math.round(im.w/k)),H=Math.max(1,Math.round(im.h/k)),d=new Uint8ClampedArray(w*H*4);for(let y=0;y<H;y++)for(let x=0;x<w;x++){const q=(Math.min(im.h-1,y*k|0)*im.w+Math.min(im.w-1,x*k|0))*4,p=(y*w+x)*4;for(let j=0;j<4;j++)d[p+j]=im.data[q+j]}return{w,h:H,data:d,alpha:im.alpha}};
+const{map,lum,small}=X.px;
 
 // ---- QR и штрихкоды
-const codes=async im=>{await Promise.all([U.need('vendor/jsQR.js'),U.need('vendor/zxing.min.js')]);const out=[],add=(t,k,b)=>{if(!out.some(o=>o.t===t))out.push({t,k,b})};
-  const src=small(im,1800),flat=map(src,(r,g,b,a)=>{const k=a/255,v=255*(1-k);return[r*k+v,g*k+v,b*k+v]}),try1=(p,l)=>{const d={...p,data:p.data.slice()};for(let z=0;z<8;z++){let q=null;try{q=jsQR(d.data,d.w,d.h,{inversionAttempts:'attemptBoth'})}catch{}if(!q)break;const t=q.data||new TextDecoder('latin1').decode(Uint8Array.from(q.binaryData));add(t,'QR-код'+l,Uint8Array.from(q.binaryData));
-    const L=q.location,xs=[L.topLeftCorner,L.topRightCorner,L.bottomLeftCorner,L.bottomRightCorner],x0=Math.max(0,Math.min(...xs.map(c=>c.x))|0),x1=Math.min(d.w,Math.max(...xs.map(c=>c.x))+1|0),y0=Math.max(0,Math.min(...xs.map(c=>c.y))|0),y1=Math.min(d.h,Math.max(...xs.map(c=>c.y))+1|0);for(let y=y0;y<y1;y++)d.data.fill(255,(y*d.w+x0)*4,(y*d.w+x1)*4)}
-    try{const Z=ZXing,rd=new Z.MultiFormatReader(),hn=new Map([[Z.DecodeHintType.TRY_HARDER,true]]);rd.setHints(hn);for(const inv of[0,1]){const g=new Uint8ClampedArray(p.w*p.h);for(let i=0;i<g.length;i++){const v=lum(p.data[i*4],p.data[i*4+1],p.data[i*4+2]);g[i]=inv?255-v:v}for(const B of[Z.HybridBinarizer,Z.GlobalHistogramBinarizer])try{const r=rd.decodeWithState(new Z.BinaryBitmap(new B(new Z.RGBLuminanceSource(g,p.w,p.h))));add(r.getText(),(Z.BarcodeFormat[r.getBarcodeFormat()]||'код').replace(/_/g,' ')+l)}catch{}}}catch{}};
-  const pad=p=>{const m=Math.max(8,Math.round(Math.min(p.w,p.h)*.06)),k=Math.max(1,Math.floor(240/Math.min(p.w,p.h))),w=p.w*k+2*m,H=p.h*k+2*m,d=new Uint8ClampedArray(w*H*4).fill(255);for(let y=0;y<p.h*k;y++)for(let x=0;x<p.w*k;x++){const q=((y/k|0)*p.w+(x/k|0))*4,r=((y+m)*w+x+m)*4;d[r]=p.data[q];d[r+1]=p.data[q+1];d[r+2]=p.data[q+2]}return{w,h:H,data:d}};
-  try1(pad(flat),'');if(!out.length){const ch=['красном','зелёном','синем'];for(let c=0;c<3;c++){try1(pad(map(src,(...v)=>v[c])),' в '+ch[c]+' канале');await 0}
-    for(let c=0;c<3&&!out.length;c++)for(const bit of[0,1])try1(pad(map(src,(...v)=>v[c]>>bit&1?255:0)),` в ${ch[c]} канале, бит ${bit}`)}
-  return out};
+const codes=im=>{let j;const p=U.need('vendor/qr.js').then(()=>j=U.job('codes',[slim(im)],(l,v)=>p.tick?.(l,v),undefined,'qr'));p.stop=()=>j?.stop();return p};
 
 // ---- «Обзор»: всё, что находится само
 const link=v=>/^https?:\/\/\S+$/i.test(v)?h('a',{href:v,target:'_blank',rel:'noopener noreferrer'},v):null;
@@ -36,10 +27,10 @@ const fileRow=f=>h('tr',null,h('td',null,h('b',null,f.n),h('div',null,f.type+', 
 const blob=(d,o={})=>{const s=X.utf8(d),m=X.magicOf(d),ok=s!==null&&[...s.slice(0,4000)].filter(c=>c>=' '||/[\n\r\t]/.test(c)).length>Math.min(4000,s.length)*.95;if(ok&&!m)return U.out(s,{step:o.l,top:o.top,meta:[h('b',null,o.l)],more:h('button.lnk',{onclick:()=>U.save(o.n||'данные.txt',d)},'Скачать')});
   return h('.out'+(o.top?'.top1':''),null,h('.m',null,h('b',null,o.l),h('span',null,(m?m.n:'двоичные данные')+', '+size(d.length))),h('pre.mono.scroll',null,X.hexdump(d,0,96)),h('.k',null,h('button.lnk',{onclick:()=>open(d,o.n||'извлечено.'+(m?m.e:'bin'))},'Открыть'),h('button.lnk',{onclick:()=>U.save(o.n||'извлечено.'+(m?m.e:'bin'),d)},'Скачать'),h('button.lnk',{onclick:()=>U.set(X.hex(d.slice(0,20000)),o.l)},'Hex на вход')))};
 const lsbHit=(im,z)=>{const d=X.lsb(im,z.o,z.m?1e7:Math.max(4096,z.s+20000));let e=d;if(!z.m){let i=z.s;while(i<d.length&&(d[i]>=32||d[i]===10||d[i]===13||d[i]===9)&&d[i]!==255)i++;e=d.slice(z.s,i);while(e.length&&X.utf8(e)===null&&e.length>z.s)e=e.slice(0,-1)}return blob(e,{l:'Младшие биты: '+X.lsbName(z.o),top:true})};
-const auto=async(c,box)=>{const add=(...e)=>{if(cur!==c)return;box.querySelector('.wait')?.before(...e);c.hits=(c.hits||0)+1},wait=h('p.wait',null,'Проверяю скрытые данные…');box.replaceChildren(wait);const say=s=>wait.textContent=s;
+const auto=async(c,box)=>{const add=(...e)=>{if(cur!==c)return;box.querySelector('.wait')?.before(...e);c.hits=(c.hits||0)+1},wait=h('p.wait',null,'Проверяю скрытые данные…');let qr=null,qrj=null;box.replaceChildren(wait);const say=s=>wait.textContent=s;
   try{
     if(c.im){const im=c.im;if(im.w*im.h<=40e6){
-      say('Ищу QR-коды и штрихкоды…');await new Promise(r=>setTimeout(r,20));for(const q of await codes(im))add(U.out(q.t,{top:1,step:q.k,meta:[h('b',null,q.k)],more:link(q.t)}));
+      const j=codes(im);c.jobs.push(j);qr=j.then(r=>{for(const q of r)add(U.out(q.t,{top:1,step:q.k,meta:[h('b',null,q.k)],more:link(q.t)}))}).catch(()=>{}).finally(()=>qr=null);qrj=j;
       if(im.w*im.h<=250000&&!im.lossy){for(const a of[0,1]){const st=a?4:3,d=new Uint8Array(Math.min(6000,im.w*im.h)*st);for(let i=0;i<d.length/st;i++)for(let j=0;j<st;j++)d[i*st+j]=im.data[i*4+j];let k=0;while(k<d.length&&(d[k]>=32&&d[k]<127||d[k]===10||d[k]===13))k++;if(k>=8&&new Set(d.slice(0,k)).size>4){add(blob(d.slice(0,k),{l:'Цвета точек по порядку это буквы',top:1}));break}}}
       if(!im.lossy){say('Проверяю младшие биты…');const j=U.job('lsb',[slim(im)],(l,p)=>say(`Проверяю младшие биты: ${Math.round((p||0)*100)} %`));c.jobs.push(j);const r=(await j).filter(z=>z.sc>=22);const seen=new Set();for(const z of r){const k=z.t.trim().slice(0,30)||z.m;if(seen.has(k)||seen.size>=3)continue;seen.add(k);add(lsbHit(im,z))}
         if(im.idx&&im.pal)for(const lsb of[0,1]){const z=X.lsbText(X.idxLsb(im,{lsb}));if(z.n>=20&&z.o<8)add(blob(X.s2b(z.t),{l:'Младшие биты номеров палитры',top:1}))}}}
@@ -47,16 +38,21 @@ const auto=async(c,box)=>{const add=(...e)=>{if(cur!==c)return;box.querySelector
     if(c.info.type==='JPEG'&&c.b.length<2.5e7){say('Проверяю OutGuess без пароля…');const j=U.job('og1',[c.b,'Default key']);c.jobs.push(j);const r=(await j.catch(()=>[]))[0];if(r&&r.j>=55)add(blob(r.d,{l:'OutGuess без пароля',top:1}))}
     if(/^(JPEG|BMP|WAV)$/.test(c.info.type)&&c.b.length<6e7){say('Проверяю steghide без пароля…');await U.need('vendor/crypto-js.js');await new Promise(r=>setTimeout(r,20));let r=null;try{r=X.steghide(c.b,'')}catch{}if(r)add(blob(r.d,{l:'steghide без пароля: '+(r.name||'данные'),n:r.name,top:1}))}
     if(c.info.type==='WAV'){say('Проверяю младшие биты звука…');const j=U.job('wavlsb',[c.b]);c.jobs.push(j);const z=(await j)[0];if(z&&z.sc>=22){const d=X.wavLsb(c.b,z.o);add(blob(z.m?d:X.s2b(z.t),{l:'Младшие биты звука: '+X.wavLsbName(z.o),top:1}))}}
-    if(c.sound){say('Слушаю звук…');const p=await pcm(c);if(p){const j=U.job('sound',[p.pcm.slice(0,p.rate*600),p.rate],l=>l&&say(l+'…'));c.jobs.push(j);const r=await j;for(const e of heard(r))add(e)}}
+    if(c.sound){say('Слушаю звук…');const p=await pcm(c);if(p){const j=U.job('sound',[p.pcm.slice(0,p.rate*600),p.rate],l=>l&&say(l+'…'));c.jobs.push(j);const r=await j;const o=heard(r);for(const e of o)add(e);
+      if(!o.length&&p.pcm.length>p.rate*8){say('Ищу картинку в звуке…');const j=U.job('sstv',[p.pcm.slice(0,p.rate*600),p.rate,{}],(l,v)=>say(`Ищу картинку в звуке: ${Math.round((v||0)*100)} %`));c.jobs.push(j);const z=await j;if(z&&!z.err)add(tvHit(z))}}}
+    if(qr){say('Ищу QR-коды и штрихкоды…');qrj.tick=(l,v)=>say(`${l}: ${Math.round((v||0)*100)} %`);await qr}
   }catch(e){if(cur===c&&!e.stop)console.warn(e)}
   if(cur===c)wait.replaceWith(c.hits?'':h('p',null,'Автоматическая проверка ничего не вынула. Посмотрите другие разделы: там можно ввести пароль, перебрать словарь и разглядеть слои картинки.'))};
-const heard=r=>{const o=[];if(r.morse&&r.text&&r.morse.n>=6)o.push(U.out(r.text,{top:1,step:'Морзе из звука',meta:[h('b',null,`Морзе, ${Math.round(r.morse.f)} Гц`)],notes:[r.morse.code.slice(0,400)]}));if(r.dtmf&&r.dtmf.length>1)o.push(U.out(r.dtmf,{top:1,step:'Тональный набор',meta:[h('b',null,'Кнопки телефона (DTMF)')]}));return o};
+// В шуме и трелях «слышится» сплошное Е Е Е: такое за морзянку не принимаем
+const morse=m=>{const w=m.code.split(/[\s/]+/).filter(Boolean);return!w.some(x=>x.length>9)&&(w.length<8||w.filter(x=>x.length<2).length<w.length*.5)};
+const heard=r=>{const o=[];if(r.morse&&r.text&&r.morse.n>=6&&morse(r.morse))o.push(U.out(r.text,{top:1,step:'Морзе из звука',meta:[h('b',null,`Морзе, ${Math.round(r.morse.f)} Гц`)],notes:[r.morse.code.slice(0,400)]}));if(r.dtmf&&r.dtmf.length>1)o.push(U.out(r.dtmf,{top:1,step:'Тональный набор',meta:[h('b',null,'Кнопки телефона (DTMF)')]}));return o};
+const tvHit=r=>{const cv=paint(h('canvas'),r);return h('div',null,h('p',null,h('b',null,`Картинка SSTV, ${r.name}`),`, ${r.w} × ${r.h}`),cv,h('.k',null,h('button.lnk',{onclick:()=>shot(cv,'sstv.png')},'Скачать')))};
 const over=c=>{const I=c.info,box=h('div',{'aria-live':'polite'});if(c.auto)box.append(...c.auto);else auto(c,box).then(()=>c.auto=[...box.children]);
   const T=I.rows.filter(r=>r[2]==='t'),geo=I.rows.filter(r=>r[2]==='geo');
   return[I.notes.length&&U.msg(I.notes.map(n=>h('p',null,n))),h('h3',null,'Находки'),box,
     I.files.length&&[h('h3',null,'Внутри есть файлы'),h('table',null,h('tbody',null,I.files.map(fileRow)))],
     T.length&&[h('h3',null,'Текст в метаданных'),T.map(([k,v])=>U.out(v,{step:k,meta:[h('b',null,k)]}))],
-    h('h3',null,'Свойства'),U.kv([['Тип',I.type],['Байт',c.b.length.toLocaleString('ru')],...I.rows.filter(r=>r[2]!=='t').map(([k,v,x])=>[k,x==='geo'?h('a',{href:geoUrl(v),target:'_blank',rel:'noopener noreferrer'},v):v]),['MD5',X.md5(c.b)],['SHA-256',X.hex(X.HASH['SHA-256'](c.b.length<3e7?c.b:c.b.slice(0,3e7)))]].slice(0,120)),geo.length?null:null]};
+    h('h3',null,'Свойства'),U.kv([['Тип',I.type],['Байт',c.b.length.toLocaleString('ru')],...I.rows.filter(r=>r[2]!=='t').map(([k,v,x])=>[k,x==='geo'?h('a',{href:geoUrl(v),target:'_blank',rel:'noopener noreferrer'},v):v]),['MD5',X.hex(X.md5(c.b))],['SHA-256',X.hex(X.HASH['SHA-256'](c.b.length<3e7?c.b:c.b.slice(0,3e7)))]].slice(0,120)),geo.length?null:null]};
 const geoUrl=v=>{const m=v.match(/(-?\d+\.\d+)[,\s]+(-?\d+\.\d+)/);return m?`https://www.openstreetmap.org/?mlat=${m[1]}&mlon=${m[2]}#map=15/${m[1]}/${m[2]}`:'https://www.openstreetmap.org/'};
 
 // ---- «Картинка»
@@ -84,7 +80,7 @@ const pict=c=>{const im=c.im,cv=h('canvas.px',{id:'pic'}),cap=h('p.mono'),qr=h('
   draw(V[0][2](im),'Как есть');setTimeout(()=>pl.append(planes()),30);
   return[im.lossy&&c.info.type!=='JPEG'?null:im.lossy&&h('p',null,'Это JPEG: он сжат с потерями, поэтому в младших битах точек ничего не хранят. Прячут в коэффициентах, смотрите раздел «Скрытое».'),
     h('.row',null,U.f('Вид',mode),U.f('Порог чёрного и белого',t,'.grow'),h('button.b',{onclick:()=>{rot=(rot+1)%4;again()}},'Повернуть'),h('button.b',{onclick:()=>{flip=!flip;again()}},'Отразить'),h('button.b',{onclick:()=>shot(cv,'слой.png')},'Скачать вид')),h('.scroll',null,cv),cap,
-    h('.row',null,h('button.b',{onclick:async()=>{qr.replaceChildren(U.msg('Ищу коды…'));await new Promise(r=>setTimeout(r,30));const d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height),r=await codes({w:cv.width,h:cv.height,data:d.data});qr.replaceChildren(...(r.length?r.map(q=>U.out(q.t,{step:q.k,top:1,meta:[h('b',null,q.k)],more:link(q.t)})):[U.msg('На этом виде QR-кода или штрихкода не видно. Попробуйте другой слой, негатив или порог.')]))}},'Найти QR и штрихкоды'),h('button.b',{onclick:cl},'Список цветов')),qr,fr,
+    h('.row',null,h('button.b',{onclick:()=>U.run(qr,t=>{const d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height),j=codes({w:cv.width,h:cv.height,data:d.data,lossy:im.lossy});j.tick=t;return j},r=>qr.replaceChildren(...(r.length?r.map(q=>U.out(q.t,{step:q.k,top:1,meta:[h('b',null,q.k)],more:link(q.t)})):[U.msg('На этом виде QR-кода или штрихкода не видно. Попробуйте другой слой, негатив или порог.')])))},'Найти QR и штрихкоды'),h('button.b',{onclick:cl},'Список цветов')),qr,fr,
     h('h3',null,'Битовые слои'),h('p',null,'Рисунок, спрятанный в одном бите, видно только на своём слое. Нажмите, чтобы увеличить.'),pl,
     h('details',null,h('summary',null,'Полосы, штрихи и точки в одной строке'),h('.row',null,U.f('Номер строки',ln),col,h('button.b',{onclick:line},'Прочитать'))),
     h('details',null,h('summary',null,'Стереограмма, «магический глаз»'),h('p',null,'Картинка сравнивается сама с собой со сдвигом. При верном сдвиге проступает силуэт.'),h('.row',null,U.f('Сдвиг',sh,'.grow'),h('button.b',{onclick:find},'Подобрать сдвиг')))]};
@@ -115,7 +111,7 @@ const snd=c=>{const box=h('div');box.append(h('p',null,'Читаю звук…')
   box.replaceChildren(h('p',null,`${rate} Гц, ${sec.toFixed(1).replace('.',',')} с, ${a.ch>1?'каналов '+a.ch:'один канал'}`),h('.row',null,h('button.b.p',{onclick:play},'Слушать'),h('button.b',{onclick:stop},'Стоп'),U.f('Скорость',spd),b&&U.f('Канал',U.sel([['0','левый'],['1','правый'],['+','сумма'],['-','разность: слышно то, что разное']],'0',chan,'chn')),rev,h('button.b',{onclick:()=>U.save('звук.wav',X.toWav(rev.box.checked?src.slice().reverse():src,rate))},'Скачать WAV')),
     h('h3',null,'Спектрограмма'),h('p',null,'В спектре прячут надписи и рисунки: ищите буквы и ровные линии.'),sb,cv,ax,h('.row',null,num('От, Гц','f0'),num('До, Гц','f1'),num('С секунды','a'),num('По секунду','b'),U.f('Чёткость',U.sel([['512','по времени'],['2048','средняя'],['8192','по частоте']],S.n,v=>{S.n=v;spec()})),U.f('Контраст',U.sel([['50','сильный'],['80','средний'],['110','слабый']],S.r,v=>{S.r=v;spec()})),U.f('Шкала',U.sel([['0','ровная'],['1','логарифм']],'0',v=>{S.log=v;spec()})),h('button.b',{onclick:()=>shot(cv,'спектр.png')},'Скачать картинку')),
     h('h3',null,'Морзе, тоны телефона, частоты'),h('.row',null,h('button.b.p',{onclick:()=>U.run(hr,t=>U.job('sound',[src,rate],t),r=>{const o=heard({...r,morse:r.morse&&{...r.morse,n:9}});hr.replaceChildren(...(o.length?o:[U.msg('Морзе и тонального набора не слышно.')]),...(r.tones?.length?[U.kv(r.tones.map(([f,d],i)=>['Частота '+(i+1),f.toFixed(1).replace('.',',')+' Гц, выше фона на '+Math.round(d)+' дБ']))]:[]))})},'Распознать')),hr,
-    h('h3',null,'Картинка в звуке (SSTV)'),h('p',null,'Так передают изображения по радио. На слух это трель с щелчками.'),h('.row',null,U.f('Режим',md),h('button.b.p',{onclick:()=>U.run(ss,t=>U.job('sstv',[src,rate,md.value?{mode:+md.value}:{}],t),r=>{if(!r)return ss.replaceChildren(U.msg('Заголовка SSTV нет. Если слышна трель, выберите режим вручную.'));if(r.err)return ss.replaceChildren(U.err(r.err));const c2=paint(h('canvas'),r);ss.replaceChildren(h('p',null,`${r.name}, ${r.w} × ${r.h}`),c2,h('.k',null,h('button.lnk',{onclick:()=>shot(c2,'sstv.png')},'Скачать')))})},'Показать картинку')),ss);spec()})();return[box]};
+    h('h3',null,'Картинка в звуке (SSTV)'),h('p',null,'Так передают изображения по радио. На слух это трель с щелчками.'),h('.row',null,U.f('Режим',md),h('button.b.p',{onclick:()=>U.run(ss,t=>U.job('sstv',[src,rate,md.value?{mode:+md.value}:{}],t),r=>{if(!r)return ss.replaceChildren(U.msg('Заголовка SSTV нет. Если слышна трель, выберите режим вручную.'));if(r.err)return ss.replaceChildren(U.err(r.err));ss.replaceChildren(tvHit(r))})},'Показать картинку')),ss);spec()})();return[box]};
 
 // ---- «Архив»
 const arc=c=>{const L=X.zipList(c.b),pw=h('input',{type:'text',id:'zipPw',autocapitalize:'off',spellcheck:'false'}),r=h('div',{'aria-live':'polite'}),dg=U.chk('Ещё все числа до 999 999',false),enc=L.filter(e=>e.enc),aes=enc.some(e=>e.m===99);
