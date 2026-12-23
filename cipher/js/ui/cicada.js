@@ -35,4 +35,5 @@ const P={rune:runes,page:pages,sum:sums,how,onion};
 const show=v=>{part=v;U.store.set('cic',v);seg.set(v);api={};box.replaceChildren(...P[v]());api.input?.(U.text)};
 const seg=U.seg([['rune','Руны'],['page','Liber Primus'],['sum','Суммы слов'],['how','Приёмы Цикады'],['onion','Адреса .onion']],part,v=>show(v),'Раздел');
 root.append(...U.head('Цикада 3301','Рунный алфавит и приёмы, которыми открывали настоящие загадки.'),seg,box);show(P[part]?part:'rune');
+U.cicTab=v=>show(P[v]?v:'rune');
 return{input:t=>api.input?.(t)}});

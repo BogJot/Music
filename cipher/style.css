@@ -50,7 +50,7 @@ main>section[hidden]{display:none}
 .row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:14px}
 .f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--dim)}
 .f.grow{flex:1 1 220px}.f.wide{flex-basis:100%}
-input[type=text],input[type=number],input[type=search],select,textarea.a{min-height:44px;font-size:16px;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:8px 10px;border-radius:2px;width:100%}
+input[type=text],input[type=number],input[type=date],input[type=search],select,textarea.a{min-height:44px;font-size:16px;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:8px 10px;border-radius:2px;width:100%}
 textarea.a{font-family:var(--mono);resize:vertical;overflow-wrap:anywhere}
 input[type=number]{width:110px}select{padding-right:4px}
 .chk{display:flex;gap:9px;align-items:center;min-height:44px;color:var(--ink);font-size:16px;cursor:pointer}
