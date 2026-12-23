@@ -47,7 +47,7 @@ const hash=()=>{
   const crack=t=>U.run(res,tick=>{let id;const o={alg,salt:salt.value,keys:split(words.value),num:num.box.checked,deep:deep.box.checked};const tot=(o.num?1e6:0)+(o.deep?1.7e6:2e5);
       const g=(function*(){id=X.hashId(t);if(!id||!id.b)throw Error('Это не похоже на обычный хеш.');yield*X.hashCrack(id,o)})();
       return slice(g,v=>{if(v.found!==undefined)return v;if(v.done)return v;tick(`Проверено ${v.n.toLocaleString('ru')}, сейчас «${v.c}»`,v.n/tot)},CJS)},
-    r=>res.replaceChildren(r&&r.found!==undefined?U.out(r.found,{top:1,step:'Из хеша',meta:[h('b',null,r.alg),h('span',null,`проверено ${r.n.toLocaleString('ru')}`)],notes:r.salted?['С солью: '+r.salted]:[]}):U.msg(`Не нашлось: проверено ${U.plural(r?.n||0,'вариант','варианта','вариантов')}. Добавьте слова из загадки или включите «Слова с цифрами на конце».`)));
+    r=>res.replaceChildren(r&&r.found!==undefined?U.out(r.found,{top:1,step:'Из хеша',meta:[h('b',null,r.alg),r.n>0&&h('span',null,`проверено ${r.n.toLocaleString('ru')}`)],notes:r.salted?['С солью: '+r.salted]:[]}):U.msg(`Не нашлось: проверено ${U.plural(r?.n||0,'вариант','варианта','вариантов')}. Добавьте слова из загадки или включите «Слова с цифрами на конце».`)));
   api.input=async t=>{const s=t.trim();res.job?.stop?.();res.replaceChildren();if(!s)return out.replaceChildren(U.msg('Вставьте хеш в поле наверху, и программа поищет исходное слово. Обычный текст она превратит в хеши.'));
     try{await U.need(CJS)}catch(e){return out.replaceChildren(U.err(e.message))}if(t!==U.text)return;
     const L=s.split(/\s+/),id=L.length===1?X.hashId(s):null;alg='';
