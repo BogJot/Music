@@ -187,6 +187,9 @@ fun AppRoot(main: MainViewModel, search: SearchViewModel) {
         TrimDialog(track, main, onDismiss = { main.trimTarget.value = null })
     }
 
+    val riffFile by main.riffFile.collectAsStateWithLifecycle()
+    riffFile?.let { RiffDialog(it, onDismiss = { main.riffFile.value = null }) }
+
     val versionTarget by main.versionTarget.collectAsStateWithLifecycle()
     versionTarget?.let { track ->
         VersionDialog(track, main, onDismiss = { main.versionTarget.value = null })

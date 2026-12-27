@@ -239,3 +239,6 @@
   Плеер: ffmpeg → PCM 44,1 кГц → Java Sound; YouTube — через `StreamProxy` на 127.0.0.1 (куски по 1 МБ, POST, `rn`,
   перемотка через Range). CI: задача `desktop` на windows-latest кладёт ffmpeg (BtbN) и собирает архив и MSI;
   задача `release` публикует APK и файлы для ПК вместе.
+- Перенос в плеер Riff (github.com/rootscripts/riff и riff-mobile): `RiffExport` пишет файл в его формате JSON — плейлисты,
+  понравившиеся (`favorites`), «Мои треки»; песни со ссылкой YouTube/SoundCloud переносятся точно, остальные Riff ищет
+  сам. Телефон: «Настройки звука» → «Перенос в Riff» или меню плейлиста, файл в «Загрузках»; ПК: «Перенос в Riff» слева.

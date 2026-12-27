@@ -68,6 +68,7 @@ fun PlaylistScreen(playlistId: Long, main: MainViewModel, onBack: () -> Unit) {
                 playEnabled = visible.any { it.isPlayable },
                 menu = { close ->
                     MenuItem("Скачать плейлист") { close(); main.download(tracks) }
+                    if (tracks.isNotEmpty()) MenuItem("Перенести в Riff") { close(); main.exportForRiff(playlistId) }
                     MenuItem("Переименовать") { close(); renaming = true }
                     MenuItem("Удалить плейлист") { close(); confirmDelete = true }
                 },

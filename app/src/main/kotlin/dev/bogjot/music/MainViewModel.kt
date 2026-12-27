@@ -268,6 +268,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         say("Сохранено: ${result.songs} песен, плейлистов — ${result.playlists}. Перекиньте файл на компьютер")
     }
 
+    /** Готовый файл для Riff: пока не null, показываем окно с подсказкой. */
+    val riffFile = MutableStateFlow<dev.bogjot.music.library.RiffTransfer.Saved?>(null)
+
+    /** Сохранить всю библиотеку или один плейлист в файл для плеера Riff. */
+    fun exportForRiff(playlistId: Long? = null) = launchSafely {
+        riffFile.value = dev.bogjot.music.library.RiffTransfer.save(getApplication(), library, playlistId)
+    }
+
     private fun say(text: String) {
         _messages.tryEmit(text)
     }

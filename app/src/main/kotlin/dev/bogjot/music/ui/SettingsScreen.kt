@@ -92,5 +92,20 @@ fun SettingsScreen(main: MainViewModel, onBack: () -> Unit) {
                 modifier = Modifier.padding(top = 12.dp),
             ) { Text("Сохранить для ПК") }
         }
+
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text("Перенос в Riff", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Сохраняет все плейлисты, понравившиеся и «Мои треки» в файл для плеера Riff. " +
+                    "Один плейлист можно перенести из его меню «⋮»",
+                style = MaterialTheme.typography.bodyMedium,
+                color = AppColors.TextSecondary,
+            )
+            Button(
+                onClick = { main.exportForRiff() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                modifier = Modifier.padding(top = 12.dp),
+            ) { Text("Сохранить для Riff") }
+        }
     }
 }

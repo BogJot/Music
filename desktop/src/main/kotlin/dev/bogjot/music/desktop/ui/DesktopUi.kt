@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.bogjot.music.domain.RiffExport
 import dev.bogjot.music.desktop.AppGraph
 import dev.bogjot.music.desktop.Song
 import dev.bogjot.music.sources.api.CatalogItem
@@ -158,6 +159,30 @@ class DesktopUi(val graph: AppGraph) {
                 val r = graph.library.importFromPhone(export)
                 toast("Перенесено: песен — ${r.songs}, плейлистов — ${r.playlists}")
             }.onFailure { toast(it.message ?: "Не получилось прочитать файл") }
+        }
+    }
+
+    /** Сохранить всю библиотеку или один плейлист в файл для плеера Riff. */
+    fun exportForRiff(playlist: dev.bogjot.music.desktop.Playlist? = null) {
+        val data = graph.library.data.value
+        fun songs(list: List<Song>) = list.map {
+            RiffExport.Song(it.title, it.artist, null, it.durationMs, it.artworkUrl, it.matchedUrl ?: it.url)
+        }
+        val lists = (playlist?.let(::listOf) ?: data.playlists).map { RiffExport.Playlist(it.name, songs(it.songs)) }
+        val result = RiffExport.build(lists, if (playlist == null) songs(data.liked) else emptyList())
+        if (result.songs == 0) {
+            toast("Нечего переносить: здесь пока нет песен")
+            return
+        }
+        val dialog = java.awt.FileDialog(null as java.awt.Frame?, "Файл для Riff", java.awt.FileDialog.SAVE)
+        dialog.file = RiffExport.fileName(playlist?.name)
+        dialog.isVisible = true
+        val name = dialog.file ?: return
+        val file = File(dialog.directory, if (name.endsWith(".json", ignoreCase = true)) name else "$name.json")
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { file.writeText(result.json) } }
+                .onSuccess { toast("Песен: ${result.songs}. В Riff: настройки → Integrations → JSON Playlist → Import") }
+                .onFailure { toast("Не удалось сохранить файл: ${it.message}") }
         }
     }
 

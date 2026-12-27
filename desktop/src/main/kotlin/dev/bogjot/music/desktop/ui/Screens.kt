@@ -327,6 +327,7 @@ fun PlaylistScreen(ui: DesktopUi, id: String) {
                 onShuffle = if (songs.isEmpty()) null else ({ ui.shuffle(songs) }),
             ) {
                 if (songs.isNotEmpty()) SmallButton("Скачать всё") { ui.download(songs) }
+                if (songs.isNotEmpty()) SmallButton("Перенести в Riff") { ui.exportForRiff(playlist) }
                 IconAction(AppIcons.edit, "Переименовать") { rename = true }
                 IconAction(AppIcons.delete, "Удалить плейлист") { confirmDelete = true }
             }

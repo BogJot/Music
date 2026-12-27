@@ -134,6 +134,7 @@ private fun Sidebar(ui: DesktopUi) {
         NavItem(ui, AppIcons.download, "Скачанные", Screen.Downloads, badge = if (active > 0) "↓$active" else null)
         NavItem(ui, AppIcons.history, "История", Screen.History)
         ActionItem(AppIcons.phone, "Импорт с телефона") { ui.importFromPhone() }
+        ActionItem(AppIcons.playlist, "Перенос в Riff") { ui.exportForRiff() }
         ActionItem(AppIcons.globe, "Подключение") { ui.showNetwork = true }
 
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
